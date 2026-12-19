@@ -1,0 +1,124 @@
+{
+  "total_scenarios": 10,
+  "passed_scenarios": 10,
+  "avg_beacon_processing_ms": 0.0464,
+  "throughput_beacons_per_sec": 21569.1,
+  "estimated_wait_without_preemption_s": 43.0,
+  "estimated_wait_with_lifelane_s": 5.0,
+  "estimated_delay_saved_per_junction_s": 38.0,
+  "safe_transition_sequence": [
+    "PREEMPT_AMBER",
+    "PREEMPT_ALL_RED",
+    "PREEMPT_GREEN"
+  ],
+  "outcomes": [
+    {
+      "scenario": "approach_outside_189m",
+      "expected": "OUTSIDE_GEOFENCE",
+      "actual": "OUTSIDE_GEOFENCE",
+      "passed": true,
+      "distance_m": 189.0,
+      "processing_ms": 0.28,
+      "alert_types": []
+    },
+    {
+      "scenario": "enter_geofence_87m",
+      "expected": "PREEMPT_AUTHORIZED",
+      "actual": "PREEMPT_AUTHORIZED",
+      "passed": true,
+      "distance_m": 86.7,
+      "processing_ms": 0.155,
+      "alert_types": [
+        "PREEMPT_TRIGGERED"
+      ]
+    },
+    {
+      "scenario": "replay_attack_blocked",
+      "expected": "REPLAY_NONCE",
+      "actual": "REPLAY_NONCE",
+      "passed": true,
+      "distance_m": null,
+      "processing_ms": 0.013,
+      "alert_types": [
+        "REPLAY_ATTACK"
+      ]
+    },
+    {
+      "scenario": "spoof_hmac_blocked",
+      "expected": "INVALID_HMAC",
+      "actual": "INVALID_HMAC",
+      "passed": true,
+      "distance_m": null,
+      "processing_ms": 0.009,
+      "alert_types": [
+        "INVALID_SIGNATURE"
+      ]
+    },
+    {
+      "scenario": "moving_away_ignored",
+      "expected": "MOVING_AWAY",
+      "actual": "MOVING_AWAY",
+      "passed": true,
+      "distance_m": 50.0,
+      "processing_ms": 0.025,
+      "alert_types": [
+        "HEADING_AWAY_IGNORED"
+      ]
+    },
+    {
+      "scenario": "multi_ambulance_queued",
+      "expected": "QUEUED_BEHIND_ACTIVE",
+      "actual": "QUEUED_BEHIND_ACTIVE",
+      "passed": true,
+      "distance_m": 76.4,
+      "processing_ms": 0.03,
+      "alert_types": [
+        "MULTI_AMBULANCE_QUEUED"
+      ]
+    },
+    {
+      "scenario": "unknown_id_blocked",
+      "expected": "UNKNOWN_DEVICE",
+      "actual": "UNKNOWN_DEVICE",
+      "passed": true,
+      "distance_m": null,
+      "processing_ms": 0.003,
+      "alert_types": [
+        "SPOOF_UNKNOWN_ID"
+      ]
+    },
+    {
+      "scenario": "no_dispatch_blocked",
+      "expected": "NO_ACTIVE_DISPATCH",
+      "actual": "NO_ACTIVE_DISPATCH",
+      "passed": true,
+      "distance_m": 66.7,
+      "processing_ms": 0.015,
+      "alert_types": [
+        "NO_ACTIVE_DISPATCH"
+      ]
+    },
+    {
+      "scenario": "stationary_misuse_blocked",
+      "expected": "STATIONARY_TRIGGER",
+      "actual": "STATIONARY_TRIGGER",
+      "passed": true,
+      "distance_m": 61.2,
+      "processing_ms": 0.016,
+      "alert_types": [
+        "STATIONARY_MISUSE"
+      ]
+    },
+    {
+      "scenario": "revoked_device_blocked",
+      "expected": "DEVICE_REVOKED",
+      "actual": "DEVICE_REVOKED",
+      "passed": true,
+      "distance_m": null,
+      "processing_ms": 0.002,
+      "alert_types": [
+        "REVOKED_DEVICE"
+      ]
+    }
+  ]
+}

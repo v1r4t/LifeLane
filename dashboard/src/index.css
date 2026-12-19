@@ -1,0 +1,8 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+.leaflet-container {
+  background: #0f172a;
+  font-family: ui-sans-serif, system-ui, sans-serif;
+}

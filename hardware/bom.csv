@@ -1,0 +1,15 @@
+unit,component,model_spec,qty,unit_cost_inr,unit_cost_usd,total_inr,total_usd,supplier_notes
+Ambulance,Microcontroller,ESP32-WROOM-32 DevKit v1 (Wi-Fi/BLE),1,380,4.55,380,4.55,Robu.in / Amazon India
+Ambulance,GPS Module,u-blox NEO-M8N with ceramic antenna (or NEO-6M),1,650,7.80,650,7.80,UART 9600 baud; NEO-M8N locks faster in cities
+Ambulance,V2I Radio,SX1278 LoRa 433 MHz (Ra-02) + spring antenna,1,300,3.60,300,3.60,SPI; 500m-2km LOS offline link
+Ambulance,Display,0.96 inch I2C OLED SSD1306 (128x64),1,150,1.80,150,1.80,Shows SENT / GREEN / REVOKED status
+Ambulance,Controls,Tactile push-button + active piezo buzzer + status LED,1,70,0.85,70,0.85,Emergency priority trigger & feedback
+Ambulance,Power,5V 2A USB power bank (PoC) / 12V-to-5V LM2596 buck (prod),1,250,3.00,250,3.00,Low-voltage safe PoC supply
+Signal,Microcontroller,ESP32-WROOM-32 DevKit v1 (Wi-Fi/BLE),1,380,4.55,380,4.55,Computes geofence & safe phase machine
+Signal,V2I Radio,SX1278 LoRa 433 MHz (Ra-02) + spring antenna,1,300,3.60,300,3.60,SPI; receives HMAC-signed beacons
+Signal,Traffic Light Rig,12x 5mm LEDs (4 Red, 4 Yellow, 4 Green) + 12x 220 Ohm resistors,1,80,0.95,80,0.95,Safe low-voltage 4-way intersection PoC
+Signal,Mounting,Half-size breadboards + foam-board/plywood base + jumper wires,1,170,2.05,170,2.05,Benchtop demo model
+Signal,Power,5V 2A USB adapter / power bank,1,100,1.20,100,1.20,Safe 5V rail (no mains AC in PoC)
+Signal (Prod Option),Cabinet Interface,4-ch 5V opto-isolated relay module (dry-contact only),1,180,2.15,180,2.15,Optional for real traffic controller cabinets
+Ambulance (Prod Option),Cellular Telemetry,A7670C 4G LTE CAT-1 module (replaces Wi-Fi hotspot),1,1150,13.80,1150,13.80,Optional for wide-area deployment
+Ambulance (Prod Option),Secure Element,ATECC608A crypto chip (tamper-proof HMAC key storage),1,120,1.45,120,1.45,Optional for fleet security hardening
