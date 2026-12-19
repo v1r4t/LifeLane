@@ -6,3 +6,8 @@
   background: #0f172a;
   font-family: ui-sans-serif, system-ui, sans-serif;
 }
+
+/* Dark-mode styling for standard OpenStreetMap tiles (zero API key required) */
+.leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(90%);
+}

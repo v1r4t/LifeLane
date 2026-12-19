@@ -70,7 +70,7 @@ python -m pytest tests -v
   - Ambulance Unit (`ESP32` + `NEO-M8N GPS` + `SX1278 LoRa` + `OLED` + button/power): **₹1,800 (~$21.60)**
   - Traffic Signal Unit (`ESP32` + `SX1278 LoRa` + 12 R/Y/G LEDs + breadboard/power): **₹1,030 (~$12.40)**
 - **Production Retrofit Estimate:** ~₹3,100/ambulance (with 4G LTE + ATECC608A), ~₹2,400/junction (with opto-isolated dry-contact relay cabinet interface), ~₹35/junction/month shared cloud.
-- **Map & Evidence Data:** OpenStreetMap / CARTO tiles (no API key needed); road safety stats from MoRTH *Road Accidents in India* 2022 & 2023.
+- **Map & Evidence Data:** Standard OpenStreetMap tiles (no API key needed); road safety stats from MoRTH *Road Accidents in India* 2022 & 2023.
 
 ## 6. Results
 
