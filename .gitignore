@@ -20,3 +20,6 @@ venv/
 Thumbs.db
 .vscode/
 .pio/
+
+# Submissions
+submissions/
