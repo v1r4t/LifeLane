@@ -7,7 +7,7 @@
 ---
 
 ## 1. Theme and Problem
-- **Theme:** Emergency Response
+- **Theme:** Emergency Care that Saves Crash Victims
 - **Problem:** In India, **4,80,583** road accidents and **1,72,890** fatalities occurred in 2023 (MoRTH; **4,61,312** crashes and **1,68,491** deaths in 2022, with **66.5%** of victims aged 18–45). Nearly half of avoidable trauma deaths hinge on reaching hospital care within the 60-minute **Golden Hour**, yet ambulances lose 30–90 s at every red-light junction. Naive RF preemption buttons fail because anyone can spoof or trigger them while stationary, and snapping cross-traffic straight from Green to Red risks intersection collisions.
 
 ## 2. Solution Overview

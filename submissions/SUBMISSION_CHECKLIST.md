@@ -2,7 +2,7 @@
 
 Confirm every item before uploading to Google Drive:
 
-- [x] **Card 01 — Idea Submission:** `submissions/01_Idea_Submission.docx` covers all 8 required points. *(Theme: Emergency Response.)*
+- [x] **Card 01 — Idea Submission:** `submissions/01_Idea_Submission.docx` covers all 8 required points. *(Theme: Emergency Care that Saves Crash Victims.)*
 - [x] **Card 02 — Proof of Concept (PoC):** `submissions/02_PoC_Repository.zip` contains software, firmware, wiring diagrams, BoM CSV, simulator, tests, and the 8-section `README.md`. *(Add physical build photos to `hardware/photos/` before final re-zip if submitting hardware photos.)*
 - [ ] **Card 02 — Google Drive Link:** Upload folder to Google Drive and enable **"Anyone with the link → Viewer"**.
 - [ ] **Card 03 — Demo Video (optional, ≤ 2 min):** Record using `docs/03-demo-video-script.md`, upload `.mp4` to Google Drive, enable view access.
