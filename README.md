@@ -106,8 +106,8 @@ Run via `python simulator/simulate.py` ([simulator/benchmark_results.json](simul
 ## 8. Team
 | Member | Role | What They Built |
 | :--- | :--- | :--- |
-| `[Member 1]` | Embedded, Firmware & Backend Lead | ESP32 ambulance + signal firmware, LoRa 433 MHz link, HMAC/replay engine, FastAPI + SQLite + WebSocket backend, security gates |
-| `[Member 2]` | Frontend, Simulation & Docs Lead | React + Leaflet control room, scenario controls, CSV audit export, benchmark simulator, pytest suite, BoM/cost model, Card 01/03/04 write-ups and demo script |
+| Sai Manideep Reddy  | Embedded, Firmware & Backend Lead | ESP32 ambulance + signal firmware, LoRa 433 MHz link, HMAC/replay engine, FastAPI + SQLite + WebSocket backend, security gates |
+| Dhruva Vura | Frontend, Simulation & Docs Lead | React + Leaflet control room, scenario controls, CSV audit export, benchmark simulator, pytest suite, BoM/cost model, Card 01/03/04 write-ups and demo script |
 
 ---
 
