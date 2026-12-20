@@ -5,12 +5,29 @@
 #define JUNCTION_LAT    11.01680
 #define JUNCTION_LON    76.95580
 #define GEOFENCE_M      100.0
-#define HEADING_TOL_DEG 45.0
+#define HEADING_TOL_DEG 30.0
+#define HEADING_AWAY_DEG 45.0
 #define MIN_SPEED_KMH   5.0
 
-// Authorized device secret (in production, fetch rotating keys from backend)
-#define AUTH_AMB_ID     "AMB-108"
-#define AUTH_SECRET     "ll-dev-secret-amb-108-change-in-prod"
+// Control-room policy sync (GET /api/policy, no auth). The signal fails closed
+// until one sync succeeds; set EDGE_ALLOW_UNSYNCED to 1 for offline demos only.
+#define WIFI_SSID               "YOUR_WIFI_SSID"
+#define WIFI_PASSWORD           "YOUR_WIFI_PASSWORD"
+#define POLICY_URL              "http://192.168.1.100:8000/api/policy"
+#define POLICY_SYNC_INTERVAL_MS 10000UL
+#define EDGE_ALLOW_UNSYNCED     0
+
+// Per-unit shared keys (must match backend engine.py DEFAULT_AMBULANCES secrets).
+// Unknown amb_id values are rejected before any HMAC is attempted.
+struct AuthKey {
+  const char* ambId;
+  const char* secret;
+};
+static const AuthKey AUTH_KEYS[] = {
+  { "AMB-108", "ll-dev-secret-amb-108-change-in-prod" },
+  { "AMB-102", "ll-dev-secret-amb-102-change-in-prod" },
+  { "AMB-999", "ll-dev-secret-amb-999-change-in-prod" },
+};
 
 // Safe phase durations (ms) — prevents sudden red-light snap collisions
 #define NORMAL_GREEN_MS     10000UL

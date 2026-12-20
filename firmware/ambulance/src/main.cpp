@@ -81,6 +81,8 @@ static void updateOled(const char* mode, double lat, double lon, float spd, cons
 }
 
 static void transmitBeacon(double lat, double lon, float heading, float speedKmh) {
+  // ts is an uptime-based sequence correlate (seconds since boot), NOT wall-clock
+  // time. The backend intentionally does not epoch-check it; it is covered by HMAC.
   const uint32_t ts = static_cast<uint32_t>(millis() / 1000UL);
   const uint32_t nonce = g_nonce++;
 

@@ -13,8 +13,8 @@
 ## 2. Solution Overview
 **LifeLane** connects an ambulance on-board unit, a roadside traffic-signal controller, and a dedicated control-room monitoring dashboard:
 - **Ambulance Drivers / 108 EMS:** Broadcast HMAC-SHA256 signed emergency beacons over 433 MHz LoRa.
-- **Traffic Signal Edge Controller:** Within a **100 m geofence**, verifies identity, heading (approach lane), and speed (> 5 km/h), then runs a **safe Amber → All-Red → Emergency Green** sequence.
-- **Dedicated Monitoring Team (ICCC / Traffic Police):** Watches live map geofences, verifies active dispatch tickets, receives instant misuse alerts, exports CSV audit logs, and can **revoke a token or force normal cycle in one click**.
+- **Traffic Signal Edge Controller:** Within a **100 m geofence**, verifies identity, signed heading (approach lane), speed (> 5 km/h) and the latest control-room policy (dispatch / revocation / manual override), then runs a **safe Amber → All-Red → Emergency Green** sequence. It fails closed until its first policy sync; `EDGE_ALLOW_UNSYNCED=1` is an explicit offline-demo bypass.
+- **Dedicated Monitoring Team (ICCC / Traffic Police):** Watches live map geofences, verifies active dispatch tickets, receives instant misuse alerts, exports CSV audit logs, and can **revoke a token or force normal cycle in one click** — enforced at the edge as well as in the backend whenever the signal has connectivity.
 
 ## 3. How It Works
 - **Dual-Path Hybrid Communication:**
@@ -23,9 +23,10 @@
 - **Security & Anti-Misuse Gates:**
   1. **HMAC-SHA256** signature (per-ambulance secret; ATECC608A in production).
   2. **Monotonic nonce** replay rejection.
-  3. **Active-dispatch gate** (must be marked `ACTIVE_DISPATCH` by the control room).
-  4. **Directional geofence + speed gate:** 100 m Haversine radius, heading aligned toward junction (±45° lane match), speed > 5 km/h (blocks parked misuse & vehicles moving away).
-  5. **Multi-ambulance FCFS queue + 45 s watchdog auto-revert.**
+  3. **Active-dispatch / revocation gate** (must be marked `ACTIVE_DISPATCH` by the control room; a revoked token is blocked by both backend and edge firmware).
+  4. **Directional geofence + speed gate:** 100 m Haversine radius, heading aligned toward junction (±30° lane match, 45° heading-away rejection), speed > 5 km/h (blocks parked misuse & vehicles moving away).
+  5. **Multi-ambulance FCFS queue** with promotion through amber clearance + **45 s watchdog auto-revert**; **Force Normal** holds the junction until an operator resumes it.
+  6. **Hash-chained audit log:** every event is linked to the previous row's hash; `GET /api/audit/verify` detects edits or deletions, and the CSV export includes both hashes.
 - **Hardware Wiring:** See [hardware/wiring-diagram.md](hardware/wiring-diagram.md), [hardware/circuit_diagram.png](hardware/circuit_diagram.png), and [hardware/wokwi-signal-diagram.json](hardware/wokwi-signal-diagram.json).
 
 ![Hardware Circuit Diagram](hardware/circuit_diagram.png)
@@ -43,7 +44,9 @@ cd dashboard
 npm install
 npm run dev
 ```
-Open `http://localhost:5173` and click any **Interactive Test Scenario** button (*Normal Emergency*, *Spoof*, *Replay*, *Stationary Misuse*, *No Active Dispatch*, *Multi-Ambulance*).
+Open `http://localhost:5173` and click any **Interactive Test Scenario** button (*Normal Emergency*, *Spoof*, *Replay*, *Stationary Misuse*, *No Active Dispatch*, *Multi-Ambulance*, *Heading Away*). Operator controls (scenarios, dispatch toggles, revoke, force/resume normal) require an admin token: the first click reveals a header input — enter the demo admin token (default `lifelane-demo-token`; set `LIFELANE_ADMIN_TOKEN` on the backend to change it). The token stays in browser memory only. Set `LIFELANE_CORS_ORIGINS` (comma-separated) if the dashboard is served from another origin.
+
+Per-unit signing secrets can be overridden without editing code via `LIFELANE_SECRET_AMB_108`, `LIFELANE_SECRET_AMB_102`, etc. (dev defaults are used when unset). Backend read-only endpoints: `GET /api/health`, `/api/state`, `/api/policy`, `/api/audit`, `/api/audit/verify`, `/api/audit/export.csv`. Mutating endpoints require header `X-Admin-Token`: `PATCH /api/ambulances/{id}`, `POST /api/junctions/{id}/force-normal`, `POST /api/junctions/{id}/resume`, `POST /api/simulate`. `GET /api/policy` returns the live dispatch/revocation/manual-override state polled by the signal ESP32.
 
 > **Tip:** To run `uvicorn` from inside `backend/` instead: `cd backend; uvicorn main:app --reload --port 8000`.
 
@@ -56,7 +59,7 @@ python -m pytest tests -v
 ### Option C — Flash ESP32 Hardware Firmware (PlatformIO)
 1. Install [PlatformIO](https://platformio.org/) (VS Code extension or CLI).
 2. Wire both units per [hardware/wiring-diagram.md](hardware/wiring-diagram.md) (**3.3 V ONLY for SX1278 LoRa**).
-3. Update `WIFI_SSID`, `WIFI_PASSWORD`, and `BACKEND_URL` in `firmware/ambulance/src/config.h`.
+3. Update `WIFI_SSID`, `WIFI_PASSWORD`, and `BACKEND_URL` in `firmware/ambulance/src/config.h`. For the signal unit, also set `WIFI_SSID`, `WIFI_PASSWORD`, and `POLICY_URL` in `firmware/signal/src/config.h` so it can poll `/api/policy`. Without a successful sync it fails closed; set `EDGE_ALLOW_UNSYNCED=1` there only for offline demos.
 4. Flash:
    ```powershell
    pio run -d firmware/ambulance -t upload
@@ -81,8 +84,8 @@ Run via `python simulator/simulate.py` ([simulator/benchmark_results.json](simul
 
 | Metric | Measured Result | Conditions |
 | :--- | :--- | :--- |
-| Scenario suite pass rate | **10 / 10 (100%)** | Geofence, spoof, replay, stationary, no-dispatch, revoked, moving-away, multi-ambulance FCFS |
-| Avg engine processing latency | **0.0464 ms / beacon** | Averaged over 1,000 HMAC-signed beacons (`21,569.1 beacons/sec`) |
+| Scenario suite pass rate | **12 / 12 (100%)** | Geofence, spoof, replay, stationary, no-dispatch, revoked, moving-away, multi-ambulance FCFS queue promotion, manual-override hold/release |
+| Avg engine processing latency | **0.1737 ms / beacon** | Averaged over 1,000 HMAC-signed beacons (`5755.8 beacons/sec`) |
 | Safe phase sequence verified | **Amber → All-Red → Green** | Zero simultaneous conflicting greens across N/E/S/W |
 | Est. wait reduction per junction | **~38 s (43 s → 5 s)** | Modeled vs 90 s 4-way cycle; 3 s amber + 2 s all-red on real road |
 
@@ -92,6 +95,7 @@ Run via `python simulator/simulate.py` ([simulator/benchmark_results.json](simul
 3. **Simultaneous ambulances on perpendicular lanes:** First-come, first-served queuing protects cross-traffic safety but delays the second ambulance by one clearance cycle. *Mitigation:* Add priority tiers (critical trauma/ALS) and dynamic clearance duration in Phase 2.
 4. **Key extraction on bare ESP32:** Dev boards store secrets in flash. *Mitigation:* Move keys to an **ATECC608A hardware secure element** in field deployments.
 5. **Indoor GPS lock:** GPS modules cannot lock indoors during demos. *Mitigation:* Built-in `SIM_GPS` toggle switch for benchtop testing.
+6. **Offline edge revocation lag:** If the signal ESP32 cannot reach the backend, runtime revoke/dispatch changes cannot reach it; it fails closed by default rather than accepting stale policy. *Mitigation:* `EDGE_ALLOW_UNSYNCED=1` for offline demos, and restore connectivity for live operation.
 
 ## 7. Demo and Pitch Links
 - **Idea Submission (Card 01):** [submissions/01_Idea_Submission.docx](submissions/01_Idea_Submission.docx) | [docs/01-idea-submission.md](docs/01-idea-submission.md)
@@ -102,10 +106,8 @@ Run via `python simulator/simulate.py` ([simulator/benchmark_results.json](simul
 ## 8. Team
 | Member | Role | What They Built |
 | :--- | :--- | :--- |
-| `[Member 1 Name]` | Embedded / Hardware Lead | ESP32 ambulance & signal units, LoRa RF link, 4-way LED rig, wiring schematic |
-| `[Member 2 Name]` | Backend & Security Lead | FastAPI engine, HMAC-SHA256 & replay defense, anti-misuse rules, SQLite audit log |
-| `[Member 3 Name]` | Frontend & UX Lead | React + Leaflet live control room, scenario controls, CSV export |
-| `[Member 4 Name]` | Research & Pitch Lead | MoRTH evidence, BoM cost model, Card 01 doc, Card 04 pitch deck, demo video |
+| `[Member 1]` | Embedded, Firmware & Backend Lead | ESP32 ambulance + signal firmware, LoRa 433 MHz link, HMAC/replay engine, FastAPI + SQLite + WebSocket backend, security gates |
+| `[Member 2]` | Frontend, Simulation & Docs Lead | React + Leaflet control room, scenario controls, CSV audit export, benchmark simulator, pytest suite, BoM/cost model, Card 01/03/04 write-ups and demo script |
 
 ---
 

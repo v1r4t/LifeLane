@@ -1,8 +1,8 @@
 {
-  "total_scenarios": 10,
-  "passed_scenarios": 10,
-  "avg_beacon_processing_ms": 0.031,
-  "throughput_beacons_per_sec": 32264.0,
+  "total_scenarios": 12,
+  "passed_scenarios": 12,
+  "avg_beacon_processing_ms": 0.1737,
+  "throughput_beacons_per_sec": 5755.8,
   "estimated_wait_without_preemption_s": 43.0,
   "estimated_wait_with_lifelane_s": 5.0,
   "estimated_delay_saved_per_junction_s": 38.0,
@@ -18,7 +18,7 @@
       "actual": "OUTSIDE_GEOFENCE",
       "passed": true,
       "distance_m": 189.0,
-      "processing_ms": 0.082,
+      "processing_ms": 0.092,
       "alert_types": []
     },
     {
@@ -27,7 +27,7 @@
       "actual": "PREEMPT_AUTHORIZED",
       "passed": true,
       "distance_m": 86.7,
-      "processing_ms": 0.037,
+      "processing_ms": 0.055,
       "alert_types": [
         "PREEMPT_TRIGGERED"
       ]
@@ -38,7 +38,7 @@
       "actual": "REPLAY_NONCE",
       "passed": true,
       "distance_m": null,
-      "processing_ms": 0.009,
+      "processing_ms": 0.015,
       "alert_types": [
         "REPLAY_ATTACK"
       ]
@@ -49,7 +49,7 @@
       "actual": "INVALID_HMAC",
       "passed": true,
       "distance_m": null,
-      "processing_ms": 0.007,
+      "processing_ms": 0.011,
       "alert_types": [
         "INVALID_SIGNATURE"
       ]
@@ -60,7 +60,7 @@
       "actual": "MOVING_AWAY",
       "passed": true,
       "distance_m": 50.0,
-      "processing_ms": 0.018,
+      "processing_ms": 0.031,
       "alert_types": [
         "HEADING_AWAY_IGNORED"
       ]
@@ -71,7 +71,7 @@
       "actual": "QUEUED_BEHIND_ACTIVE",
       "passed": true,
       "distance_m": 76.4,
-      "processing_ms": 0.018,
+      "processing_ms": 0.032,
       "alert_types": [
         "MULTI_AMBULANCE_QUEUED"
       ]
@@ -82,7 +82,7 @@
       "actual": "UNKNOWN_DEVICE",
       "passed": true,
       "distance_m": null,
-      "processing_ms": 0.002,
+      "processing_ms": 0.003,
       "alert_types": [
         "SPOOF_UNKNOWN_ID"
       ]
@@ -93,7 +93,7 @@
       "actual": "NO_ACTIVE_DISPATCH",
       "passed": true,
       "distance_m": 66.7,
-      "processing_ms": 0.011,
+      "processing_ms": 0.019,
       "alert_types": [
         "NO_ACTIVE_DISPATCH"
       ]
@@ -104,7 +104,7 @@
       "actual": "STATIONARY_TRIGGER",
       "passed": true,
       "distance_m": 61.2,
-      "processing_ms": 0.012,
+      "processing_ms": 0.019,
       "alert_types": [
         "STATIONARY_MISUSE"
       ]
@@ -115,9 +115,29 @@
       "actual": "DEVICE_REVOKED",
       "passed": true,
       "distance_m": null,
-      "processing_ms": 0.002,
+      "processing_ms": 0.003,
       "alert_types": [
         "REVOKED_DEVICE"
+      ]
+    },
+    {
+      "scenario": "fcfs_queue_promotion",
+      "expected": "PREEMPT_AUTHORIZED",
+      "actual": "PREEMPT_AUTHORIZED",
+      "passed": true,
+      "distance_m": 76.4,
+      "processing_ms": 0.031,
+      "alert_types": []
+    },
+    {
+      "scenario": "manual_override_hold_release",
+      "expected": "PREEMPT_AUTHORIZED",
+      "actual": "PREEMPT_AUTHORIZED",
+      "passed": true,
+      "distance_m": 86.7,
+      "processing_ms": 2.199,
+      "alert_types": [
+        "PREEMPT_TRIGGERED"
       ]
     }
   ]

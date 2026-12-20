@@ -6,7 +6,8 @@
 #define BACKEND_URL     "http://192.168.1.100:8000/api/beacon"
 
 // Per-ambulance shared secret (provisioned in production inside ATECC608A secure element).
-// Must match the secret registered for AMB-108 in the signal unit & backend database.
+// Must match the AMB-108 entry in the signal unit AUTH_KEYS table and backend
+// engine.py DEFAULT_AMBULANCES. Other fleet units have their own keys there.
 #define DEVICE_ID       "AMB-108"
 #define DEVICE_SECRET   "ll-dev-secret-amb-108-change-in-prod"
 

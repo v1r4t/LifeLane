@@ -1,6 +1,6 @@
 """LifeLane Route Simulator & Benchmark Runner.
 
-Runs all 7 evaluation scenarios directly against the PreemptionEngine (offline)
+Runs all 12 evaluation scenarios directly against the PreemptionEngine (offline)
 or against a running FastAPI backend (--url http://127.0.0.1:8000), prints
 measured results, and writes simulator/benchmark_results.json.
 """
@@ -42,9 +42,10 @@ def run_benchmark() -> dict:
     latencies_ms = []
     outcomes = []
 
-    def step(label: str, pkt: dict, expected_reason: str):
+    def step(label: str, pkt: dict, expected_reason: str, engine: PreemptionEngine | None = None, now: float | None = None):
+        engine = engine or eng
         t0 = time.perf_counter()
-        res, alerts = eng.process_beacon(pkt)
+        res, alerts = engine.process_beacon(pkt, now=now)
         ms = (time.perf_counter() - t0) * 1000.0
         latencies_ms.append(ms)
         passed = res["reason"] == expected_reason
@@ -81,6 +82,33 @@ def run_benchmark() -> dict:
     # 10. Revoked device
     eng.ambulances["AMB-108"]["revoked"] = True
     step("revoked_device_blocked", make_packet(eng, "AMB-108", 11.01625, 76.95580, 0.0, 35.0, 6), "DEVICE_REVOKED")
+
+    # 11. FCFS queue promotion: a second ambulance waits, then is promoted when the holder clears.
+    eng_q = PreemptionEngine()
+    t_q = time.time()
+    held, _ = eng_q.process_beacon(make_packet(eng_q, "AMB-108", 11.01602, 76.95580, 0.0, 34.0, 1), now=t_q)
+    assert held["reason"] == "PREEMPT_AUTHORIZED"
+    queued, _ = eng_q.process_beacon(make_packet(eng_q, "AMB-102", 11.01680, 76.95510, 90.0, 32.0, 1), now=t_q)
+    assert queued["reason"] == "QUEUED_BEHIND_ACTIVE"
+    t_r1 = t_q + eng_q.HOLD_TIMEOUT_S + 0.1  # holder link lost -> AMBER -> ALL_RED
+    eng_q.tick(t_r1)
+    t_r2 = t_r1 + eng_q.ALL_RED_DURATION_S + 0.1  # ALL_RED -> GREEN
+    eng_q.tick(t_r2)
+    t_r3 = t_r2 + 0.1  # GREEN link timeout -> normal cycle (NORMAL_AMBER)
+    eng_q.tick(t_r3)
+    t_r4 = t_r3 + eng_q.AMBER_DURATION_S + 0.1
+    eng_q.tick(t_r4)  # -> NORMAL_ALL_RED
+    t_r5 = t_r4 + eng_q.ALL_RED_DURATION_S + 0.1
+    eng_q.tick(t_r5)  # -> NORMAL_GREEN
+    step("fcfs_queue_promotion", make_packet(eng_q, "AMB-102", 11.01680, 76.95510, 90.0, 32.0, 2), "PREEMPT_AUTHORIZED", engine=eng_q, now=t_r5 + 0.1)
+
+    # 12. Manual-override hold blocks preemption; resume releases the hold for normal operation.
+    eng_m = PreemptionEngine()
+    eng_m.force_normal("JUNC-01")  # hold: manual_override = True
+    held_by_operator, _ = eng_m.process_beacon(make_packet(eng_m, "AMB-108", 11.01602, 76.95580, 0.0, 34.0, 1))
+    assert held_by_operator["reason"] == "MANUAL_OVERRIDE_ACTIVE"
+    eng_m.resume_normal("JUNC-01")  # release: manual_override = False
+    step("manual_override_hold_release", make_packet(eng_m, "AMB-108", 11.01602, 76.95580, 0.0, 34.0, 2), "PREEMPT_AUTHORIZED", engine=eng_m)
 
     # Measure multi-trial latency over 1,000 beacons
     eng2 = PreemptionEngine()

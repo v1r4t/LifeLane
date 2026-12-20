@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Ban,
   CheckCircle2,
   Download,
+  Lock,
+  Navigation,
   Play,
   Radio,
   ShieldCheck,
@@ -28,6 +30,7 @@ const SCENARIOS = [
   { id: 'stationary', label: 'Stationary Misuse', icon: Ban, tone: 'amber' },
   { id: 'no_dispatch', label: 'No Active Dispatch', icon: ShieldOff, tone: 'amber' },
   { id: 'multi_ambulance', label: 'Multi-Ambulance', icon: Activity, tone: 'sky' },
+  { id: 'heading_away', label: 'Heading Away', icon: Navigation, tone: 'amber' },
 ];
 
 export default function App() {
@@ -35,6 +38,12 @@ export default function App() {
   const [events, setEvents] = useState([]);
   const [connected, setConnected] = useState(false);
   const [busyScenario, setBusyScenario] = useState(null);
+  // Admin token lives only in memory — never persisted or hardcoded.
+  const [adminToken, setAdminToken] = useState('');
+  const [tokenInput, setTokenInput] = useState('');
+  const [showTokenPrompt, setShowTokenPrompt] = useState(false);
+  const [tokenError, setTokenError] = useState('');
+  const pendingAction = useRef(null);
 
   const loadAudit = async () => {
     try {
@@ -81,30 +90,95 @@ export default function App() {
     return { preempts, delaySaved: delaySaved.toFixed(0), blocked, activeAmb };
   }, [state, events]);
 
+  // All operator mutations require the admin token; read endpoints stay open.
+  const authorizedFetch = async (url, options, token) => {
+    let res;
+    try {
+      res = await fetch(url, {
+        ...options,
+        headers: { ...(options.headers || {}), 'X-Admin-Token': token },
+      });
+    } catch {
+      setTokenError('Network error — could not reach the backend.');
+      return null;
+    }
+    if (res.status === 401 || res.status === 403) {
+      setShowTokenPrompt(true);
+      setTokenError('Admin token rejected (401/403). Re-enter the token and retry.');
+      return null;
+    }
+    setTokenError('');
+    return res;
+  };
+
+  // First mutating click with no token reveals the inline prompt and remembers the action.
+  const runWithToken = (action) => {
+    if (!adminToken) {
+      pendingAction.current = action;
+      setShowTokenPrompt(true);
+      setTokenError('Enter the admin token to unlock operator controls.');
+      return;
+    }
+    return action(adminToken);
+  };
+
+  const unlockToken = (event) => {
+    event.preventDefault();
+    const entered = tokenInput.trim();
+    if (!entered) {
+      setTokenError('Enter the admin token to continue.');
+      return;
+    }
+    setAdminToken(entered);
+    setTokenInput('');
+    setShowTokenPrompt(false);
+    setTokenError('');
+    const action = pendingAction.current;
+    pendingAction.current = null;
+    if (action) action(entered);
+  };
+
   const triggerScenario = async (id) => {
     setBusyScenario(id);
     try {
-      await fetch('/api/simulate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scenario: id }),
-      });
+      await runWithToken((token) =>
+        authorizedFetch(
+          '/api/simulate',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ scenario: id }),
+          },
+          token,
+        ),
+      );
     } finally {
       setTimeout(() => setBusyScenario(null), 600);
     }
   };
 
-  const toggleAmbulance = async (ambId, patch) => {
-    await fetch(`/api/ambulances/${ambId}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(patch),
-    });
-  };
+  const toggleAmbulance = (ambId, patch) =>
+    runWithToken((token) =>
+      authorizedFetch(
+        `/api/ambulances/${ambId}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(patch),
+        },
+        token,
+      ),
+    );
 
-  const forceNormal = async (junctionId) => {
-    await fetch(`/api/junctions/${junctionId}/force-normal`, { method: 'POST' });
-  };
+  const forceNormal = (junctionId) =>
+    runWithToken((token) =>
+      authorizedFetch(`/api/junctions/${junctionId}/force-normal`, { method: 'POST' }, token),
+    );
+
+  const resumeNormal = (junctionId) =>
+    runWithToken((token) =>
+      authorizedFetch(`/api/junctions/${junctionId}/resume`, { method: 'POST' }, token),
+    );
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
@@ -138,7 +212,44 @@ export default function App() {
               <Download className="h-3.5 w-3.5" />
               Export Audit CSV
             </a>
+            <form onSubmit={unlockToken} className="flex items-center gap-1.5">
+              <Lock className={`h-3.5 w-3.5 ${adminToken ? 'text-emerald-400' : 'text-amber-400'}`} />
+              {showTokenPrompt ? (
+                <>
+                  <input
+                    type="password"
+                    autoFocus
+                    aria-label="Admin token"
+                    placeholder="Admin token"
+                    value={tokenInput}
+                    onChange={(e) => setTokenInput(e.target.value)}
+                    className="w-36 rounded-lg border border-amber-500/50 bg-slate-900 px-2 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-amber-400"
+                  />
+                  <button
+                    type="submit"
+                    className="rounded-lg border border-amber-500/50 bg-amber-500/15 px-2.5 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/25"
+                  >
+                    Unlock
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowTokenPrompt(true)}
+                  className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-500"
+                  title={adminToken ? 'Replace the in-memory admin token' : 'Set the admin token for operator controls'}
+                >
+                  {adminToken ? 'Admin token set' : 'Set admin token'}
+                </button>
+              )}
+            </form>
           </div>
+
+          {tokenError && (
+            <p role="alert" className="w-full text-right text-xs font-medium text-rose-300">
+              {tokenError}
+            </p>
+          )}
         </div>
       </header>
 
@@ -193,7 +304,12 @@ export default function App() {
           <div className="lg:col-span-5 space-y-3">
             <h2 className="text-sm font-semibold text-slate-200">Intersection Controllers</h2>
             {state.junctions.map((j) => (
-              <SignalCard key={j.junction_id} junction={j} onForceNormal={forceNormal} />
+              <SignalCard
+                key={j.junction_id}
+                junction={j}
+                onForceNormal={forceNormal}
+                onResumeNormal={resumeNormal}
+              />
             ))}
           </div>
         </section>
@@ -250,7 +366,7 @@ export default function App() {
           </div>
 
           <div className="lg:col-span-7 space-y-3">
-            <h2 className="text-sm font-semibold text-slate-200">Immutable Audit &amp; Anomaly Feed</h2>
+            <h2 className="text-sm font-semibold text-slate-200">Tamper-Evident Audit &amp; Anomaly Feed</h2>
             <div className="max-h-[340px] overflow-auto rounded-xl border border-slate-800 bg-slate-900/70">
               <table className="w-full text-left text-xs">
                 <thead className="sticky top-0 border-b border-slate-800 bg-slate-900 text-slate-400">

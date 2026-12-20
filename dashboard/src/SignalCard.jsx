@@ -15,8 +15,9 @@ function LaneLamp({ label, color }) {
   );
 }
 
-export default function SignalCard({ junction, onForceNormal }) {
+export default function SignalCard({ junction, onForceNormal, onResumeNormal }) {
   const isPreempt = junction.phase_state.startsWith('PREEMPT');
+  const manualOverride = Boolean(junction.manual_override);
 
   return (
     <div
@@ -42,12 +43,24 @@ export default function SignalCard({ junction, onForceNormal }) {
         </div>
 
         <button
-          onClick={() => onForceNormal(junction.junction_id)}
-          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-amber-400/60 hover:text-amber-300"
-          title="Override and revert signal safely to normal cycle"
+          onClick={() =>
+            manualOverride
+              ? onResumeNormal(junction.junction_id)
+              : onForceNormal(junction.junction_id)
+          }
+          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium ${
+            manualOverride
+              ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+              : 'border-slate-700 bg-slate-800 text-slate-200 hover:border-amber-400/60 hover:text-amber-300'
+          }`}
+          title={
+            manualOverride
+              ? 'Release the manual hold and resume the normal signal cycle'
+              : 'Override and revert signal safely to normal cycle'
+          }
         >
           <RotateCcw className="h-3 w-3" />
-          Force Normal
+          {manualOverride ? 'Resume Normal' : 'Force Normal'}
         </button>
       </div>
 
@@ -86,7 +99,7 @@ export default function SignalCard({ junction, onForceNormal }) {
           {junction.queue.length > 0 && (
             <div className="flex items-center gap-1 rounded bg-amber-500/15 px-2 py-1 text-[11px] text-amber-300">
               <ShieldAlert className="h-3 w-3 shrink-0" />
-              Queued: {junction.queue.join(', ')}
+              Queued: {junction.queue.map((q) => (typeof q === 'string' ? q : q.amb_id)).join(', ')}
             </div>
           )}
         </div>

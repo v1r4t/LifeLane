@@ -2,16 +2,21 @@
  * LifeLane — Traffic Signal Roadside Controller (ESP32 + SX1278 LoRa + 4-Way Rig)
  *
  * Security & Safety Rules enforced at the edge:
- *   1. HMAC-SHA256 signature verification (rejects spoofed RF beacons)
+ *   1. Known-device allowlist + per-unit HMAC-SHA256 keys (rejects spoofed RF beacons)
  *   2. Monotonic nonce replay protection (rejects captured/replayed packets)
- *   3. Haversine 100 m geofence + heading-vector match (+/- 45 deg) + speed > 5 km/h
- *   4. Fail-safe state machine: Amber (3s) -> All-Red (2s) -> Emergency Green
- *   5. Watchdog auto-revert if beacon stops arriving or max hold (45s) expires
+ *   3. Control-room policy sync (active_dispatch / revoked / manual override) every 10 s; fail-closed until first success
+ *   4. Haversine 100 m geofence + 30 deg lane match + 45 deg heading-away + speed > 5 km/h
+ *   5. Fail-safe state machine: Amber (3s) -> All-Red (2s) -> Emergency Green
+ *   6. Watchdog auto-revert if beacon stops arriving or max hold (45s) expires
+ *
+ * EDGE_ALLOW_UNSYNCED=1 bypasses rule 3 for offline demos (documented escape hatch).
  */
 #include <Arduino.h>
 #include <SPI.h>
 #include <LoRa.h>
 #include <ArduinoJson.h>
+#include <WiFi.h>
+#include <HTTPClient.h>
 #include <math.h>
 #include "mbedtls/md.h"
 #include "config.h"
@@ -26,12 +31,29 @@ enum PhaseState {
   ST_PREEMPT_GREEN
 };
 
+static constexpr size_t UNIT_COUNT = sizeof(AUTH_KEYS) / sizeof(AUTH_KEYS[0]);
+static constexpr double HEADING_AWAY_MIN_DIST_M = 12.0;
+
+struct UnitPolicy {
+  bool activeDispatch;
+  bool revoked;
+};
+
 static PhaseState g_state = ST_NORMAL_GREEN;
 static int g_activeLane = LANE_N;
 static int g_pendingLane = LANE_N;
 static unsigned long g_stateEnteredMs = 0;
 static unsigned long g_lastValidBeaconMs = 0;
-static uint32_t g_lastNonce = 0;
+// Per-unit replay state: a low nonce from one ambulance must not block another
+// (matches the backend's last_nonce[amb_id] semantics).
+static uint32_t g_lastNonce[UNIT_COUNT];
+
+// Zero-initialized: no unit is dispatchable until a policy sync says otherwise.
+static UnitPolicy g_unitPolicy[UNIT_COUNT];
+static bool g_policySynced = false;
+static bool g_manualOverride = false;
+static bool g_policyPollPending = true;
+static unsigned long g_lastPolicySyncMs = 0;
 
 static double haversineMeters(double lat1, double lon1, double lat2, double lon2) {
   constexpr double R = 6371000.0;
@@ -48,12 +70,31 @@ static float angularDiffDeg(float a, float b) {
   return d > 180.0f ? 360.0f - d : d;
 }
 
+// Forward compass bearing (0=N, 90=E) from the beacon position to the junction.
+static double bearingToJunctionDeg(double lat1, double lon1, double lat2, double lon2) {
+  const double p1 = lat1 * DEG_TO_RAD;
+  const double p2 = lat2 * DEG_TO_RAD;
+  const double dLon = (lon2 - lon1) * DEG_TO_RAD;
+  const double y = sin(dLon) * cos(p2);
+  const double x = cos(p1) * sin(p2) - sin(p1) * cos(p2) * cos(dLon);
+  double b = atan2(y, x) * RAD_TO_DEG;
+  if (b < 0.0) b += 360.0;
+  return b;
+}
+
 // Heading -> approach direction (e.g., heading 0 deg = driving North = arriving on South approach)
 static int headingToLane(float headingDeg) {
   if (angularDiffDeg(headingDeg, 0.0f)   <= HEADING_TOL_DEG) return LANE_S;
   if (angularDiffDeg(headingDeg, 90.0f)  <= HEADING_TOL_DEG) return LANE_W;
   if (angularDiffDeg(headingDeg, 180.0f) <= HEADING_TOL_DEG) return LANE_N;
   if (angularDiffDeg(headingDeg, 270.0f) <= HEADING_TOL_DEG) return LANE_E;
+  return -1;
+}
+
+static int lookupUnitIndex(const char* ambId) {
+  for (size_t i = 0; i < UNIT_COUNT; ++i) {
+    if (strcmp(ambId, AUTH_KEYS[i].ambId) == 0) return static_cast<int>(i);
+  }
   return -1;
 }
 
@@ -71,6 +112,62 @@ static String computeHmacHex(const String& payload, const char* secret) {
   for (int i = 0; i < 32; ++i) sprintf(hex + (i * 2), "%02x", hmacOut[i]);
   hex[64] = '\0';
   return String(hex);
+}
+
+// Pull the control-room allow/deny state. A failed poll keeps the last known
+// policy; g_policySynced only ever flips to true after a valid response.
+static void syncPolicy() {
+  if (WiFi.status() != WL_CONNECTED) {
+    Serial.println("[POLICY] Wi-Fi not connected; sync skipped (stays fail-closed until first success).");
+    return;
+  }
+
+  HTTPClient http;
+  http.setTimeout(800);
+  http.begin(POLICY_URL);
+  const int code = http.GET();
+  if (code != 200) {
+    Serial.printf("[POLICY] GET failed (HTTP %d)\n", code);
+    http.end();
+    return;
+  }
+
+  const String payload = http.getString();
+  http.end();
+
+  JsonDocument doc;
+  if (deserializeJson(doc, payload) != DeserializationError::Ok) {
+    Serial.println("[POLICY] Invalid JSON response");
+    return;
+  }
+  JsonObject devices = doc["devices"];
+  if (devices.isNull()) {
+    Serial.println("[POLICY] Response missing 'devices' object");
+    return;
+  }
+
+  for (size_t i = 0; i < UNIT_COUNT; ++i) {
+    JsonObject unit = devices[AUTH_KEYS[i].ambId];
+    bool active = false;
+    bool revoked = false;
+    if (!unit.isNull()) {
+      active = unit["active_dispatch"] | false;
+      revoked = unit["revoked"] | false;
+    }
+    g_unitPolicy[i].activeDispatch = active;
+    g_unitPolicy[i].revoked = revoked;
+  }
+
+  // A control-room "Force Normal" hold must also block the offline fast path.
+  JsonObject junctions = doc["junctions"];
+  JsonObject thisJunction;
+  if (!junctions.isNull()) {
+    thisJunction = junctions[JUNCTION_ID];
+  }
+  g_manualOverride = thisJunction.isNull() ? false : (thisJunction["manual_override"] | false);
+
+  g_policySynced = true;
+  Serial.println("[POLICY] Synced active_dispatch / revoked / manual_override from control room.");
 }
 
 static void renderLights(int lane, char color) {
@@ -104,45 +201,87 @@ static void handleBeaconFrame(const String& frame) {
   const bool emergency = doc["emergency"] | false;
   const char* rxSig = doc["sig"] | "";
 
-  if (strcmp(ambId, AUTH_AMB_ID) != 0) {
-    Serial.printf("[REJECT] Unauthorized ID: %s\n", ambId);
+  // 1. Known ID (and its per-unit key) — reject before doing any crypto work.
+  const int unitIdx = lookupUnitIndex(ambId);
+  if (unitIdx < 0) {
+    Serial.printf("[REJECT] Unknown ambulance ID: %s\n", ambId);
     return;
   }
+
+  // 2. Emergency assertion is required to preempt a junction.
   if (!emergency) return;
 
-  // Replay guard
-  if (nonce <= g_lastNonce) {
-    Serial.printf("[REJECT] Replay nonce %lu <= %lu\n",
-                  static_cast<unsigned long>(nonce), static_cast<unsigned long>(g_lastNonce));
+  // 3. Replay guard (per unit, so interleaved ambulances don't reject each other).
+  if (nonce <= g_lastNonce[unitIdx]) {
+    Serial.printf("[REJECT] Replay nonce %lu <= %lu for %s\n",
+                  static_cast<unsigned long>(nonce),
+                  static_cast<unsigned long>(g_lastNonce[unitIdx]), ambId);
     return;
   }
 
+  // 4. HMAC over the canonical string shared byte-for-byte with ambulance + backend.
   char canonical[160];
   snprintf(canonical, sizeof(canonical), "%s|%.6f|%.6f|%.1f|%.1f|%lu|%lu|%d",
            ambId, lat, lon, heading, speedKmh,
            static_cast<unsigned long>(ts), static_cast<unsigned long>(nonce),
            emergency ? 1 : 0);
 
-  const String expected = computeHmacHex(String(canonical), AUTH_SECRET).substring(0, 16);
+  const String expected = computeHmacHex(String(canonical), AUTH_KEYS[unitIdx].secret).substring(0, 16);
   if (!expected.equalsIgnoreCase(rxSig)) {
     Serial.println("[REJECT] HMAC signature mismatch (possible spoof)");
     return;
   }
-  g_lastNonce = nonce;
+  g_lastNonce[unitIdx] = nonce;
+
+  // 5. Control-room policy: revoked / not active_dispatch are hard blocks.
+  //    Fail closed if no policy has ever synced, unless demo escape hatch is on.
+  if (g_policySynced) {
+    if (g_manualOverride) {
+      Serial.printf("[REJECT] Manual override active at %s — preemption blocked\n", JUNCTION_ID);
+      return;
+    }
+    if (g_unitPolicy[unitIdx].revoked) {
+      Serial.printf("[REJECT] %s revoked by control room\n", ambId);
+      return;
+    }
+    if (!g_unitPolicy[unitIdx].activeDispatch) {
+      Serial.printf("[REJECT] %s has no active dispatch ticket\n", ambId);
+      return;
+    }
+  } else {
+#if EDGE_ALLOW_UNSYNCED
+    Serial.println("[WARN] EDGE_ALLOW_UNSYNCED=1: policy gate bypassed (offline demo only).");
+#else
+    Serial.println("[REJECT] No policy sync yet — failing closed (set EDGE_ALLOW_UNSYNCED=1 for offline demos).");
+    return;
+#endif
+  }
 
   const double distM = haversineMeters(lat, lon, JUNCTION_LAT, JUNCTION_LON);
-  const int lane = headingToLane(heading);
 
+  // 6. Geofence.
   if (distM > GEOFENCE_M) {
     Serial.printf("[INFO] %s at %.1f m (> %.0f m geofence)\n", ambId, distM, GEOFENCE_M);
     return;
   }
+  // 7. Speed > 5 km/h (stationary misuse).
   if (speedKmh < MIN_SPEED_KMH) {
     Serial.printf("[FLAG] %s stationary misuse blocked (%.1f km/h)\n", ambId, speedKmh);
     return;
   }
+  // 8. Lane match within HEADING_TOL_DEG (30 deg).
+  const int lane = headingToLane(heading);
   if (lane < 0) {
     Serial.printf("[FLAG] %s heading %.1f deg does not match any lane\n", ambId, heading);
+    return;
+  }
+  // 9. Heading-away: once past the junction, don't flip it just because the
+  //    ambulance is still inside the geofence (bearing is measured to the junction).
+  const double bearingToJunc = bearingToJunctionDeg(lat, lon, JUNCTION_LAT, JUNCTION_LON);
+  if (distM > HEADING_AWAY_MIN_DIST_M &&
+      angularDiffDeg(heading, static_cast<float>(bearingToJunc)) > HEADING_AWAY_DEG) {
+    Serial.printf("[INFO] %s moving away from junction (heading %.0f deg vs bearing %.0f deg)\n",
+                  ambId, heading, bearingToJunc);
     return;
   }
 
@@ -174,10 +313,23 @@ void setup() {
   } else {
     LoRa.setSyncWord(LORA_SYNC_WORD);
   }
+
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  g_policyPollPending = true;  // first sync on the first loop() pass
+
   Serial.println("[BOOT] Signal controller ready (normal cycle active).");
 }
 
 void loop() {
+  // Non-blocking policy cadence: HTTP is short (setTimeout 800 ms) and the
+  // scheduler itself never delays the LoRa receive/state-machine work.
+  if (g_policyPollPending || (millis() - g_lastPolicySyncMs) >= POLICY_SYNC_INTERVAL_MS) {
+    g_policyPollPending = false;
+    g_lastPolicySyncMs = millis();
+    syncPolicy();
+  }
+
   // Check incoming LoRa frames
   const int packetSize = LoRa.parsePacket();
   if (packetSize > 0) {

@@ -23,7 +23,7 @@ Unlike basic "100 m radius sensor" prototypes or unverified RF remotes, LifeLane
 1. **Directional Geofencing (not a blind circle):** Uses Haversine 100 m radius + GPS heading/bearing vector + minimum speed (> 5 km/h) so parked ambulances or vehicles already moving *away* never trigger a signal.
 2. **Dual-Path Offline Resilience:** Local 433 MHz LoRa handles safety-critical preemption in <200 ms even if 4G/internet fails, while Wi-Fi/4G MQTT feeds the monitoring team.
 3. **Fail-Safe Transition Logic:** Never snaps cross-traffic straight from Green to Red — enforces Amber + All-Red clearance plus a 45 s watchdog auto-revert and multi-ambulance FCFS queuing.
-4. **Anti-Misuse by Design:** Per-ambulance **HMAC-SHA256 signed beacons**, monotonic nonce replay guard, **active-dispatch authorization gate**, anomaly alerts, immutable CSV audit logs, and a **1-click kill-switch/override** for the dedicated monitoring team.
+4. **Anti-Misuse by Design:** Per-ambulance **HMAC-SHA256 signed beacons**, monotonic nonce replay guard, **active-dispatch authorization gate**, anomaly alerts, hash-chained, tamper-evident CSV audit logs, and a **1-click kill-switch/override** for the dedicated monitoring team.
 
 ## 6. Road Safety Impact
 - **Target outcome:** Reduce ambulance wait time at signalized urban junctions from ~43 s (average 90 s 4-way cycle) to ~5 s (safe Amber + All-Red clearance), recovering **~38 seconds per junction (~3–5 minutes across a 5–8 junction hospital corridor)** inside the Golden Hour while eliminating forced red-light jump conflicts.

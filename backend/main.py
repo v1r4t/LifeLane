@@ -3,24 +3,67 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import hmac
 import io
+import os
 import time
 from contextlib import asynccontextmanager
 from typing import List, Optional, Set
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from db import AuditStore
-from engine import PreemptionEngine, sign_beacon
+# Support both `uvicorn backend.main:app` from the repo root and
+# `cd backend; uvicorn main:app` (the README documents both).
+try:
+    from .db import AuditStore
+    from .engine import DEFAULT_AMBULANCES, PreemptionEngine, sign_beacon
+except ImportError:  # executed as a top-level module
+    from db import AuditStore
+    from engine import DEFAULT_AMBULANCES, PreemptionEngine, sign_beacon
 
-engine = PreemptionEngine()
+ADMIN_TOKEN = os.environ.get("LIFELANE_ADMIN_TOKEN", "lifelane-demo-token")
+CORS_ORIGINS = [
+    origin.strip()
+    for origin in os.environ.get(
+        "LIFELANE_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
+    ).split(",")
+    if origin.strip()
+]
+
 audit = AuditStore()
+
+
+def _persist_nonce(amb_id: str, nonce: int) -> None:
+    """Persist the highest accepted nonce so replay protection survives restarts."""
+    audit.set_state(f"nonce:{amb_id}", str(nonce))
+
+
+engine = PreemptionEngine(persist_nonce=_persist_nonce)
+# Restore replay protection at boot (the signal firmware polls /api/policy too).
+for _amb_id in engine.ambulances:
+    _saved_nonce = audit.get_state(f"nonce:{_amb_id}")
+    if _saved_nonce is not None:
+        try:
+            engine.last_nonce[_amb_id] = int(_saved_nonce)
+        except ValueError:
+            pass
+
 ws_clients: Set[WebSocket] = set()
 _sim_task: Optional[asyncio.Task] = None
-_nonce_counter = 100
+# Keep simulator-generated nonces above any value restored from persistence.
+_nonce_counter = max([100] + list(engine.last_nonce.values()))
+
+
+def _require_admin(
+    x_admin_token: Optional[str] = Header(default=None, alias="X-Admin-Token"),
+) -> None:
+    if x_admin_token is None:
+        raise HTTPException(status_code=401, detail="Admin token required")
+    if not hmac.compare_digest(x_admin_token, ADMIN_TOKEN):
+        raise HTTPException(status_code=403, detail="Invalid admin token")
 
 
 class BeaconPayload(BaseModel):
@@ -59,10 +102,11 @@ async def _phase_ticker() -> None:
     while True:
         await asyncio.sleep(0.4)
         events = engine.tick()
-        for ev in events:
-            audit.log(**ev)
+        # Persist first, then broadcast the LOGGED dicts (with their "id") so the
+        # dashboard's id-based dedup cannot drop PREEMPT_GREEN_ACTIVE / PREEMPT_REVERT.
+        logged = [audit.log(**ev) for ev in events]
         if ws_clients:
-            await broadcast({"type": "state", "data": engine.snapshot(), "events": events})
+            await broadcast({"type": "state", "data": engine.snapshot(), "events": logged})
 
 
 @asynccontextmanager
@@ -79,10 +123,10 @@ app = FastAPI(title="LifeLane API", version="1.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=CORS_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PATCH"],
+    allow_headers=["Content-Type", "X-Admin-Token"],
 )
 
 
@@ -96,16 +140,44 @@ def get_state():
     return engine.snapshot()
 
 
+@app.get("/api/policy")
+def get_policy():
+    """Device/junction policy for the signal ESP32 (no auth, polled at boot)."""
+    return {
+        "ts": time.time(),
+        "devices": {
+            amb_id: {
+                "active_dispatch": bool(a.get("active_dispatch")),
+                "revoked": bool(a.get("revoked")),
+            }
+            for amb_id, a in engine.ambulances.items()
+        },
+        "junctions": {
+            junction_id: {"manual_override": bool(j.manual_override)}
+            for junction_id, j in engine.junctions.items()
+        },
+    }
+
+
 @app.get("/api/audit")
 def get_audit(limit: int = 80):
     return {"events": audit.recent(limit)}
+
+
+@app.get("/api/audit/verify")
+def verify_audit_chain():
+    """Verify the hash chain; any edited/deleted row produces ok=false."""
+    return audit.verify_chain()
 
 
 @app.get("/api/audit/export.csv")
 def export_audit_csv():
     buf = io.StringIO()
     writer = csv.DictWriter(
-        buf, fieldnames=["id", "ts", "event_type", "severity", "amb_id", "junction_id", "message"]
+        buf, fieldnames=[
+            "id", "ts", "event_type", "severity", "amb_id", "junction_id", "message",
+            "prev_hash", "row_hash",
+        ]
     )
     writer.writeheader()
     for row in reversed(audit.recent(500)):
@@ -129,7 +201,7 @@ async def ingest_beacon(payload: BeaconPayload):
     return result
 
 
-@app.patch("/api/ambulances/{amb_id}")
+@app.patch("/api/ambulances/{amb_id}", dependencies=[Depends(_require_admin)])
 async def update_ambulance(amb_id: str, body: AmbulanceUpdate):
     amb = engine.ambulances.get(amb_id)
     if not amb:
@@ -151,7 +223,7 @@ async def update_ambulance(amb_id: str, body: AmbulanceUpdate):
     return {"ok": True, "amb_id": amb_id, "active_dispatch": amb["active_dispatch"], "revoked": amb["revoked"]}
 
 
-@app.post("/api/junctions/{junction_id}/force-normal")
+@app.post("/api/junctions/{junction_id}/force-normal", dependencies=[Depends(_require_admin)])
 async def force_normal(junction_id: str):
     if not engine.force_normal(junction_id):
         raise HTTPException(status_code=404, detail="Junction not found")
@@ -159,6 +231,20 @@ async def force_normal(junction_id: str):
         "OPERATOR_OVERRIDE",
         "HIGH",
         f"Control team forced {junction_id} back to normal signal cycle.",
+        junction_id=junction_id,
+    )
+    await broadcast({"type": "state", "data": engine.snapshot(), "events": [ev]})
+    return {"ok": True, "junction_id": junction_id}
+
+
+@app.post("/api/junctions/{junction_id}/resume", dependencies=[Depends(_require_admin)])
+async def resume_normal(junction_id: str):
+    if not engine.resume_normal(junction_id):
+        raise HTTPException(status_code=404, detail="Junction not found")
+    ev = audit.log(
+        "OPERATOR_RESUME",
+        "INFO",
+        f"Control team released manual hold and resumed normal cycle at {junction_id}.",
         junction_id=junction_id,
     )
     await broadcast({"type": "state", "data": engine.snapshot(), "events": [ev]})
@@ -173,6 +259,8 @@ def _next_nonce() -> int:
 
 def _make_signed(amb_id: str, lat: float, lon: float, heading: float, speed: float, emergency: bool = True, nonce: Optional[int] = None, tamper_sig: bool = False) -> dict:
     secret = engine.ambulances[amb_id]["secret"]
+    # Firmware signs ts from millis()/1000 uptime, not epoch; the backend never
+    # freshness-checks it (nonce handles replay), so this demo value is fine.
     ts = int(time.time())
     n = nonce if nonce is not None else _next_nonce()
     sig = sign_beacon(secret, amb_id, lat, lon, heading, speed, ts, n, emergency)
@@ -191,7 +279,31 @@ def _make_signed(amb_id: str, lat: float, lon: float, heading: float, speed: flo
     }
 
 
+def _reset_scenario_state() -> None:
+    """Restore demo defaults so one scenario cannot leak state into the next."""
+    defaults = {a["amb_id"]: a for a in DEFAULT_AMBULANCES}
+    for amb_id, amb in engine.ambulances.items():
+        baseline = defaults.get(amb_id)
+        if baseline:
+            amb["active_dispatch"] = baseline["active_dispatch"]
+            amb["revoked"] = baseline["revoked"]
+    for j in engine.junctions.values():
+        j.phase_state = "NORMAL_GREEN"
+        j.active_lane = "N"
+        j.pending_lane = None
+        j.lights = {"N": "G", "E": "R", "S": "R", "W": "R"}
+        j.preempted_by = None
+        j.last_beacon_at = 0.0
+        j.manual_override = False  # clean normal state, never a manual hold
+        j.phase_changed_at = time.time()
+        j.queue.clear()
+    engine.trigger_times.clear()
+    # Deliberately NOT resetting _nonce_counter or last_nonce: replay protection
+    # must stay monotonic across scenarios and backend restarts.
+
+
 async def _run_scenario_task(scenario: str) -> None:
+    _reset_scenario_state()
     if scenario == "normal":
         # AMB-108 approaches JUNC-01 (11.01680, 76.95580) from South heading North (0 deg)
         engine.ambulances["AMB-108"]["active_dispatch"] = True
@@ -253,11 +365,22 @@ async def _run_scenario_task(scenario: str) -> None:
         logged = [audit.log(**a) for a in (a1 + a2)]
         await broadcast({"type": "state", "data": engine.snapshot(), "events": logged})
 
+    elif scenario == "heading_away":
+        # North of JUNC-01 (~56 m) and still heading North: moving away, so the
+        # backend and the ESP32 edge both emit MOVING_AWAY / HEADING_AWAY_IGNORED.
+        pkt = _make_signed("AMB-108", 11.01730, 76.95580, 0.0, 35.0, True)
+        _, alerts = engine.process_beacon(pkt)
+        logged = [audit.log(**a) for a in alerts]
+        await broadcast({"type": "state", "data": engine.snapshot(), "events": logged})
 
-@app.post("/api/simulate")
+
+@app.post("/api/simulate", dependencies=[Depends(_require_admin)])
 async def run_scenario(body: ScenarioRequest):
     global _sim_task
-    valid = {"normal", "spoof", "stationary", "no_dispatch", "replay", "multi_ambulance"}
+    valid = {
+        "normal", "spoof", "stationary", "no_dispatch", "replay",
+        "multi_ambulance", "heading_away",
+    }
     if body.scenario not in valid:
         raise HTTPException(status_code=400, detail=f"Scenario must be one of {sorted(valid)}")
     if _sim_task and not _sim_task.done():

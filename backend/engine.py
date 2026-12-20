@@ -4,9 +4,10 @@ from __future__ import annotations
 import hashlib
 import hmac
 import math
+import os
 import time
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 EARTH_RADIUS_M = 6_371_000.0
 LANES = ("N", "E", "S", "W")
@@ -81,8 +82,12 @@ def bearing_deg(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return (math.degrees(math.atan2(y, x)) + 360.0) % 360.0
 
 
-def heading_to_approach_lane(heading_deg: float, tolerance_deg: float = 45.0) -> Optional[str]:
-    """Map travel heading to the junction approach lane the ambulance arrives on."""
+def heading_to_approach_lane(heading_deg: float, tolerance_deg: float = 30.0) -> Optional[str]:
+    """Map travel heading to the junction approach lane the ambulance arrives on.
+
+    Returns None when the closest cardinal target is more than ``tolerance_deg``
+    away, so a diagonal/off-axis heading cannot silently claim a lane.
+    """
     # Driving North (0 deg) => enters from South approach (S)
     mapping = {"S": 0.0, "W": 90.0, "N": 180.0, "E": 270.0}
     best_lane, best_diff = None, 999.0
@@ -160,7 +165,7 @@ class JunctionState:
     manual_override: bool = False
     preemption_count: int = 0
     estimated_delay_saved_s: float = 0.0
-    queue: List[str] = field(default_factory=list)
+    queue: List[dict] = field(default_factory=list)  # FCFS: {"amb_id", "lane", "queued_at"}
 
     def set_lights_for_lane(self, lane: str, color: str) -> None:
         self.lights = {l: (color if l == lane else "R") for l in LANES}
@@ -197,19 +202,31 @@ class PreemptionEngine:
     MAX_PREEMPT_S = 45.0
     NORMAL_CYCLE_S = 10.0
     MIN_SPEED_KMH = 5.0
-    HEADING_TOL_DEG = 45.0
+    HEADING_TOL_DEG = 30.0
     AVG_SIGNAL_WAIT_SAVED_S = 38.0  # Conservative estimate vs un-preempted red queue
 
-    def __init__(self, junctions: Optional[List[dict]] = None, ambulances: Optional[List[dict]] = None):
+    def __init__(
+        self,
+        junctions: Optional[List[dict]] = None,
+        ambulances: Optional[List[dict]] = None,
+        persist_nonce: Optional[Callable[[str, int], None]] = None,
+    ):
         self.junctions: Dict[str, JunctionState] = {
             j["junction_id"]: JunctionState(**j) for j in (junctions or DEFAULT_JUNCTIONS)
         }
-        self.ambulances: Dict[str, dict] = {
-            a["amb_id"]: dict(a) for a in (ambulances or DEFAULT_AMBULANCES)
-        }
+        # Dev defaults keep the PoC runnable; deployments override each secret
+        # with LIFELANE_SECRET_<AMB_ID> (e.g. LIFELANE_SECRET_AMB_108).
+        self.ambulances: Dict[str, dict] = {}
+        for a in (ambulances or DEFAULT_AMBULANCES):
+            unit = dict(a)
+            env_name = "LIFELANE_SECRET_" + unit["amb_id"].replace("-", "_").upper()
+            unit["secret"] = os.environ.get(env_name, unit.get("secret", ""))
+            self.ambulances[unit["amb_id"]] = unit
         self.positions: Dict[str, dict] = {}
         self.last_nonce: Dict[str, int] = {}
         self.trigger_times: Dict[str, List[float]] = {}
+        # Optional persistence hook: called whenever last_nonce[amb_id] advances.
+        self.persist_nonce = persist_nonce
 
     def tick(self, now: Optional[float] = None) -> List[dict]:
         """Advance signal phase machines safely (Amber -> All-Red -> Green -> Revert)."""
@@ -219,9 +236,8 @@ class PreemptionEngine:
         for j in self.junctions.values():
             elapsed = t - j.phase_changed_at
 
-            if j.manual_override:
-                j.set_all_red() if j.phase_state == "ALL_RED" else j.set_lights_for_lane(j.active_lane, "G")
-                continue
+            # Manual override only blocks new preemptions (process_beacon); the
+            # normal timed cycle keeps running so the junction stays safe/visible.
 
             if j.phase_state == "NORMAL_GREEN":
                 j.set_lights_for_lane(j.active_lane, "G")
@@ -276,11 +292,8 @@ class PreemptionEngine:
                 if link_lost or max_expired:
                     old_amb = j.preempted_by
                     j.preempted_by = None
-                    if old_amb in j.queue:
-                        j.queue.remove(old_amb)
-                    j.phase_state = "NORMAL_AMBER"
-                    j.phase_changed_at = t
-                    j.set_lights_for_lane(j.active_lane, "Y")
+                    # Drop the holder from the FCFS queue (dedupe by amb_id).
+                    j.queue = [q for q in j.queue if q["amb_id"] != old_amb]
                     events.append({
                         "event_type": "PREEMPT_REVERT",
                         "severity": "INFO",
@@ -288,6 +301,29 @@ class PreemptionEngine:
                         "junction_id": j.junction_id,
                         "message": f"Returned {j.junction_id} to normal cycle ({'timeout' if max_expired else 'ambulance cleared'}).",
                     })
+
+                    if j.queue:
+                        # FCFS promotion: enter amber clearance, never snap to green.
+                        nxt = j.queue.pop(0)
+                        nxt_amb = nxt["amb_id"]
+                        j.queue = [q for q in j.queue if q["amb_id"] != nxt_amb]
+                        j.preempted_by = nxt_amb
+                        j.pending_lane = nxt["lane"]
+                        j.phase_state = "PREEMPT_AMBER"
+                        j.phase_changed_at = t
+                        j.set_lights_for_lane(j.active_lane, "Y")
+                        events.append({
+                            "event_type": "QUEUE_PROMOTED",
+                            "severity": "INFO",
+                            "amb_id": nxt_amb,
+                            "junction_id": j.junction_id,
+                            "message": f"Promoted {nxt_amb} from FCFS queue at {j.junction_id}: "
+                                       f"amber clearance before {nxt['lane']} lane GREEN.",
+                        })
+                    else:
+                        j.phase_state = "NORMAL_AMBER"
+                        j.phase_changed_at = t
+                        j.set_lights_for_lane(j.active_lane, "Y")
 
         return events
 
@@ -299,6 +335,11 @@ class PreemptionEngine:
         lon = float(beacon.get("lon", 0.0))
         heading = float(beacon.get("heading", 0.0)) % 360.0
         speed_kmh = float(beacon.get("speed_kmh", 0.0))
+        # `ts` is a signed sequence correlate taken from the ESP32's millis()/1000
+        # uptime clock, NOT an epoch timestamp. It is covered by the HMAC but is
+        # deliberately not freshness-checked: an uptime value can legitimately be
+        # far from wall-clock time (and can wrap/reset), so rejecting "old" ts
+        # would drop valid beacons. Replay protection is the monotonic nonce below.
         ts = int(beacon.get("ts", 0))
         nonce = int(beacon.get("nonce", 0))
         emergency = bool(beacon.get("emergency", False))
@@ -351,6 +392,8 @@ class PreemptionEngine:
             }
             return {"accepted": False, "reason": "REPLAY_NONCE", "distance_m": None}, [alert]
         self.last_nonce[amb_id] = nonce
+        if self.persist_nonce:
+            self.persist_nonce(amb_id, nonce)
 
         # Record verified live position for dashboard map
         self.positions[amb_id] = {
@@ -417,7 +460,7 @@ class PreemptionEngine:
 
         # Check heading aligns toward the junction (avoid firing when already passed / moving away!)
         to_junc = bearing_deg(lat, lon, nearest.lat, nearest.lon)
-        if dist_m > 12.0 and angular_diff_deg(heading, to_junc) > 75.0:
+        if dist_m > 12.0 and angular_diff_deg(heading, to_junc) > 45.0:
             alerts.append({
                 "event_type": "HEADING_AWAY_IGNORED",
                 "severity": "INFO",
@@ -456,8 +499,12 @@ class PreemptionEngine:
 
         # Multi-ambulance FCFS arbitration
         if nearest.preempted_by and nearest.preempted_by != amb_id:
-            if amb_id not in nearest.queue:
-                nearest.queue.append(amb_id)
+            if not any(q["amb_id"] == amb_id for q in nearest.queue):
+                nearest.queue.append({
+                    "amb_id": amb_id,
+                    "lane": lane,
+                    "queued_at": t,
+                })
                 alerts.append({
                     "event_type": "MULTI_AMBULANCE_QUEUED",
                     "severity": "MEDIUM",
@@ -515,16 +562,31 @@ class PreemptionEngine:
         }, alerts
 
     def force_normal(self, junction_id: str) -> bool:
+        """Hold the junction under manual control: no new preemptions accepted."""
         j = self.junctions.get(junction_id)
         if not j:
             return False
         j.preempted_by = None
         j.pending_lane = None
         j.queue.clear()
-        j.manual_override = False
+        j.manual_override = True
         j.phase_state = "NORMAL_AMBER"
         j.phase_changed_at = time.time()
         j.set_lights_for_lane(j.active_lane, "Y")
+        return True
+
+    def resume_normal(self, junction_id: str) -> bool:
+        """Release a manual hold and return to the normal green cycle."""
+        j = self.junctions.get(junction_id)
+        if not j:
+            return False
+        j.manual_override = False
+        j.preempted_by = None
+        j.pending_lane = None
+        j.queue.clear()
+        j.phase_state = "NORMAL_GREEN"
+        j.phase_changed_at = time.time()
+        j.set_lights_for_lane(j.active_lane, "G")
         return True
 
     def snapshot(self) -> dict:
