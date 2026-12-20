@@ -1,8 +1,9 @@
-"""SQLite immutable audit log for LifeLane."""
+"""SQLite hash-chained tamper-evident audit log for LifeLane."""
 from __future__ import annotations
 
 import hashlib
 import sqlite3
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -30,6 +31,9 @@ def _chain_hash(
 class AuditStore:
     def __init__(self, db_path: Path = DB_PATH):
         self.db_path = db_path
+        # Serializes the read-prev-hash + insert sequence so two writers can
+        # never fork the chain (both must not read the same prev_hash).
+        self._log_lock = threading.Lock()
         self._init_db()
 
     @contextmanager
@@ -104,7 +108,7 @@ class AuditStore:
         ts: Optional[float] = None,
     ) -> dict:
         stamp = ts if ts is not None else time.time()
-        with self._conn() as conn:
+        with self._log_lock, self._conn() as conn:
             last = conn.execute(
                 "SELECT row_hash FROM audit_events ORDER BY id DESC LIMIT 1"
             ).fetchone()
@@ -116,8 +120,17 @@ class AuditStore:
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (stamp, event_type, severity, amb_id, junction_id, message, prev_hash, digest),
             )
-            conn.commit()
             row_id = cur.lastrowid
+            # Anchor the chain head + row count so truncation (e.g. deleting
+            # the tail rows, or wiping the table) is detectable by verify.
+            count = conn.execute("SELECT COUNT(*) AS n FROM audit_events").fetchone()["n"]
+            for key, value in (("audit_head", digest), ("audit_count", str(count))):
+                conn.execute(
+                    "INSERT INTO state (key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (key, value),
+                )
+            conn.commit()
         return {
             "id": row_id,
             "ts": stamp,
@@ -174,11 +187,23 @@ class AuditStore:
                     "checked": index,
                     "total": len(rows),
                     "first_mismatch_id": row["id"],
+                    "detail": "hash_mismatch",
                 }
             prev = row["row_hash"]
+        # Truncation check: the stored anchor head/count must match the rows
+        # actually present (catches tail deletion or a full table wipe).
+        anchored_head = self.get_state("audit_head")
+        anchored_count = self.get_state("audit_count")
+        if anchored_head is not None and (
+            anchored_head != prev
+            or anchored_count is None
+            or int(anchored_count) != len(rows)
+        ):
+            return {
+                "ok": False,
+                "checked": len(rows),
+                "total": len(rows),
+                "first_mismatch_id": None,
+                "detail": "truncated_or_cleared",
+            }
         return {"ok": True, "checked": len(rows), "total": len(rows), "first_mismatch_id": None}
-
-    def clear(self) -> None:
-        with self._conn() as conn:
-            conn.execute("DELETE FROM audit_events")
-            conn.commit()

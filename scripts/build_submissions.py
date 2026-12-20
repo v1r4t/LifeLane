@@ -265,7 +265,7 @@ def build_card04_pptx() -> Path:
     ]
     for i, (t, b, col) in enumerate(tiers):
         _add_card(s, 0.6 + i * 4.15, 1.9, 3.85, 3.2, t, b, col, 13.5)
-    _add_textbox(s, 0.6, 5.6, 12.1, 0.8, "Low-bandwidth design: Each signed beacon is <180 bytes. A single city server handles >20,000 beacons/sec on commodity hardware.", size=14, color=WHITE, align=PP_ALIGN.CENTER)
+    _add_textbox(s, 0.6, 5.6, 12.1, 0.8, f"Low-bandwidth design: Each signed beacon is <180 bytes. Measured backend throughput: {BENCH['throughput_beacons_per_sec']} beacons/sec on commodity hardware.", size=14, color=WHITE, align=PP_ALIGN.CENTER)
 
     # Slide 9 — Team
     s = prs.slides.add_slide(blank)

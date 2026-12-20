@@ -1,8 +1,8 @@
 {
   "total_scenarios": 12,
   "passed_scenarios": 12,
-  "avg_beacon_processing_ms": 0.1737,
-  "throughput_beacons_per_sec": 5755.8,
+  "avg_beacon_processing_ms": 0.0292,
+  "throughput_beacons_per_sec": 34204.9,
   "estimated_wait_without_preemption_s": 43.0,
   "estimated_wait_with_lifelane_s": 5.0,
   "estimated_delay_saved_per_junction_s": 38.0,
@@ -18,7 +18,7 @@
       "actual": "OUTSIDE_GEOFENCE",
       "passed": true,
       "distance_m": 189.0,
-      "processing_ms": 0.092,
+      "processing_ms": 0.093,
       "alert_types": []
     },
     {
@@ -27,7 +27,7 @@
       "actual": "PREEMPT_AUTHORIZED",
       "passed": true,
       "distance_m": 86.7,
-      "processing_ms": 0.055,
+      "processing_ms": 0.059,
       "alert_types": [
         "PREEMPT_TRIGGERED"
       ]
@@ -38,7 +38,7 @@
       "actual": "REPLAY_NONCE",
       "passed": true,
       "distance_m": null,
-      "processing_ms": 0.015,
+      "processing_ms": 0.016,
       "alert_types": [
         "REPLAY_ATTACK"
       ]
@@ -49,7 +49,7 @@
       "actual": "INVALID_HMAC",
       "passed": true,
       "distance_m": null,
-      "processing_ms": 0.011,
+      "processing_ms": 0.012,
       "alert_types": [
         "INVALID_SIGNATURE"
       ]
@@ -60,7 +60,7 @@
       "actual": "MOVING_AWAY",
       "passed": true,
       "distance_m": 50.0,
-      "processing_ms": 0.031,
+      "processing_ms": 0.03,
       "alert_types": [
         "HEADING_AWAY_IGNORED"
       ]
@@ -93,7 +93,7 @@
       "actual": "NO_ACTIVE_DISPATCH",
       "passed": true,
       "distance_m": 66.7,
-      "processing_ms": 0.019,
+      "processing_ms": 0.02,
       "alert_types": [
         "NO_ACTIVE_DISPATCH"
       ]
@@ -104,7 +104,7 @@
       "actual": "STATIONARY_TRIGGER",
       "passed": true,
       "distance_m": 61.2,
-      "processing_ms": 0.019,
+      "processing_ms": 0.021,
       "alert_types": [
         "STATIONARY_MISUSE"
       ]
@@ -126,7 +126,7 @@
       "actual": "PREEMPT_AUTHORIZED",
       "passed": true,
       "distance_m": 76.4,
-      "processing_ms": 0.031,
+      "processing_ms": 0.028,
       "alert_types": []
     },
     {
@@ -135,7 +135,7 @@
       "actual": "PREEMPT_AUTHORIZED",
       "passed": true,
       "distance_m": 86.7,
-      "processing_ms": 2.199,
+      "processing_ms": 0.031,
       "alert_types": [
         "PREEMPT_TRIGGERED"
       ]

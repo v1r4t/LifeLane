@@ -9,7 +9,15 @@
 // Must match the AMB-108 entry in the signal unit AUTH_KEYS table and backend
 // engine.py DEFAULT_AMBULANCES. Other fleet units have their own keys there.
 #define DEVICE_ID       "AMB-108"
+// Dev default; override at build time with -DDEVICE_SECRET=\"...\" (see platformio.ini).
+#ifndef DEVICE_SECRET
 #define DEVICE_SECRET   "ll-dev-secret-amb-108-change-in-prod"
+#endif
+
+// Default when the PlatformIO build flag is absent (indoor demo route).
+#ifndef SIM_GPS_DEFAULT
+#define SIM_GPS_DEFAULT 1
+#endif
 
 // SX1278 LoRa 433 MHz pinout (VSPI)
 #define LORA_SCK        18

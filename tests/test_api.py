@@ -233,6 +233,8 @@ def test_audit_hash_chain_detects_tampering():
         store.log("TYPE_A", "INFO", "first")
         store.log("TYPE_B", "HIGH", "second")
         assert store.verify_chain()["ok"] is True
+        assert store.get_state("audit_count") == "2"
+        assert store.get_state("audit_head")
         conn = sqlite3.connect(path)
         try:
             conn.execute("UPDATE audit_events SET message = 'tampered' WHERE id = 1")
@@ -240,3 +242,21 @@ def test_audit_hash_chain_detects_tampering():
         finally:
             conn.close()
         assert store.verify_chain()["ok"] is False
+
+    # Truncating the tail must also be detected via the stored anchor.
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "truncate-test.db"
+        store = AuditStore(path)
+        store.log("TYPE_A", "INFO", "first")
+        store.log("TYPE_B", "HIGH", "second")
+        store.log("TYPE_C", "INFO", "third")
+        assert store.verify_chain()["ok"] is True
+        conn = sqlite3.connect(path)
+        try:
+            conn.execute("DELETE FROM audit_events WHERE id = 3")
+            conn.commit()
+        finally:
+            conn.close()
+        result = store.verify_chain()
+        assert result["ok"] is False
+        assert result["detail"] == "truncated_or_cleared"

@@ -15,6 +15,7 @@
 #include <ArduinoJson.h>
 #include <WiFi.h>
 #include <HTTPClient.h>
+#include <Preferences.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 #include "mbedtls/md.h"
@@ -24,7 +25,13 @@ static TinyGPSPlus gps;
 static HardwareSerial gpsSerial(2);
 static Adafruit_SSD1306 display(128, 64, &Wire, -1);
 
+// Nonce counter is persisted to NVS: the backend keeps the highest accepted
+// nonce across restarts, so restarting at 1 after a reboot would brick this
+// unit (every beacon would look like a replay). Boot resumes 10000 above the
+// last persisted floor, and the floor is re-persisted every 500 beacons.
 static uint32_t g_nonce = 1;
+static uint32_t g_sincePersist = 0;
+static Preferences g_prefs;
 static unsigned long g_lastBeaconMs = 0;
 static bool g_emergencyActive = false;
 static bool g_lastBtnState = HIGH;
@@ -85,6 +92,10 @@ static void transmitBeacon(double lat, double lon, float heading, float speedKmh
   // time. The backend intentionally does not epoch-check it; it is covered by HMAC.
   const uint32_t ts = static_cast<uint32_t>(millis() / 1000UL);
   const uint32_t nonce = g_nonce++;
+  if (++g_sincePersist >= 500) {
+    g_sincePersist = 0;
+    g_prefs.putUInt("nonce", g_nonce);  // next value to use; boot adds headroom
+  }
 
   // Canonical signing string must match firmware/signal and backend/engine.py
   char canonical[160];
@@ -129,6 +140,13 @@ static void transmitBeacon(double lat, double lon, float heading, float speedKmh
 
 void setup() {
   Serial.begin(115200);
+
+  g_prefs.begin("lifelane-amb", false);
+  const uint32_t savedNonce = g_prefs.getUInt("nonce", 0);
+  g_nonce = savedNonce + 10000UL;  // headroom: never reuse a previously sent nonce
+  Serial.printf("[BOOT] Nonce floor loaded (saved=%lu, starting at %lu)\n",
+                static_cast<unsigned long>(savedNonce),
+                static_cast<unsigned long>(g_nonce));
   pinMode(BTN_EMERGENCY, INPUT_PULLUP);
   pinMode(BTN_SIM_MODE, INPUT_PULLUP);
   pinMode(STATUS_LED_PIN, OUTPUT);

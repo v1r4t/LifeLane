@@ -25,7 +25,7 @@
   2. **Monotonic nonce** replay rejection.
   3. **Active-dispatch / revocation gate** (must be marked `ACTIVE_DISPATCH` by the control room; a revoked token is blocked by both backend and edge firmware).
   4. **Directional geofence + speed gate:** 100 m Haversine radius, heading aligned toward junction (±30° lane match, 45° heading-away rejection), speed > 5 km/h (blocks parked misuse & vehicles moving away).
-  5. **Multi-ambulance FCFS queue** with promotion through amber clearance + **45 s watchdog auto-revert**; **Force Normal** holds the junction until an operator resumes it.
+  5. **Multi-ambulance FCFS queue** with promotion through amber clearance + **45 s watchdog auto-revert**; **Force Normal** holds the junction until an operator resumes it; at most **8 new preemption triggers per unit per minute** (rate limit).
   6. **Hash-chained audit log:** every event is linked to the previous row's hash; `GET /api/audit/verify` detects edits or deletions, and the CSV export includes both hashes.
 - **Hardware Wiring:** See [hardware/wiring-diagram.md](hardware/wiring-diagram.md), [hardware/circuit_diagram.png](hardware/circuit_diagram.png), and [hardware/wokwi-signal-diagram.json](hardware/wokwi-signal-diagram.json).
 
@@ -85,7 +85,7 @@ Run via `python simulator/simulate.py` ([simulator/benchmark_results.json](simul
 | Metric | Measured Result | Conditions |
 | :--- | :--- | :--- |
 | Scenario suite pass rate | **12 / 12 (100%)** | Geofence, spoof, replay, stationary, no-dispatch, revoked, moving-away, multi-ambulance FCFS queue promotion, manual-override hold/release |
-| Avg engine processing latency | **0.1737 ms / beacon** | Averaged over 1,000 HMAC-signed beacons (`5755.8 beacons/sec`) |
+| Avg engine processing latency | **0.0292 ms / beacon** | Averaged over 1,000 HMAC-signed beacons (`34204.9 beacons/sec`) |
 | Safe phase sequence verified | **Amber → All-Red → Green** | Zero simultaneous conflicting greens across N/E/S/W |
 | Est. wait reduction per junction | **~38 s (43 s → 5 s)** | Modeled vs 90 s 4-way cycle; 3 s amber + 2 s all-red on real road |
 

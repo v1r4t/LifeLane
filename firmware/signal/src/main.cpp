@@ -7,7 +7,8 @@
  *   3. Control-room policy sync (active_dispatch / revoked / manual override) every 10 s; fail-closed until first success
  *   4. Haversine 100 m geofence + 30 deg lane match + 45 deg heading-away + speed > 5 km/h
  *   5. Fail-safe state machine: Amber (3s) -> All-Red (2s) -> Emergency Green
- *   6. Watchdog auto-revert if beacon stops arriving or max hold (45s) expires
+ *   6. Watchdog auto-revert if beacon stops arriving or max hold (45s) expires;
+ *      simultaneous units wait in a small FCFS queue promoted via amber clearance
  *
  * EDGE_ALLOW_UNSYNCED=1 bypasses rule 3 for offline demos (documented escape hatch).
  */
@@ -17,6 +18,7 @@
 #include <ArduinoJson.h>
 #include <WiFi.h>
 #include <HTTPClient.h>
+#include <Preferences.h>
 #include <math.h>
 #include "mbedtls/md.h"
 #include "config.h"
@@ -45,8 +47,22 @@ static int g_pendingLane = LANE_N;
 static unsigned long g_stateEnteredMs = 0;
 static unsigned long g_lastValidBeaconMs = 0;
 // Per-unit replay state: a low nonce from one ambulance must not block another
-// (matches the backend's last_nonce[amb_id] semantics).
+// (matches the backend's last_nonce[amb_id] semantics). Loaded from NVS at boot
+// so a signal reboot does not reopen the replay window; re-persisted whenever
+// the accepted nonce advances >= 64 past the stored value (bounded flash wear).
 static uint32_t g_lastNonce[UNIT_COUNT];
+static uint32_t g_persistedNonce[UNIT_COUNT];
+static Preferences g_prefs;
+
+// Edge FCFS queue for simultaneous ambulances (mirrors the backend queue).
+struct QueueEntry {
+  int unitIdx;
+  int lane;
+  unsigned long lastBeaconMs;
+};
+static QueueEntry g_queue[UNIT_COUNT];
+static size_t g_queueCount = 0;
+static int g_preemptUnit = -1;  // AUTH_KEYS index holding preemption; -1 = none
 
 // Zero-initialized: no unit is dispatchable until a policy sync says otherwise.
 static UnitPolicy g_unitPolicy[UNIT_COUNT];
@@ -184,6 +200,39 @@ static void transitionTo(PhaseState next) {
   g_stateEnteredMs = millis();
 }
 
+// Add (or refresh) a unit in the FCFS queue; one slot per unit by construction.
+static void queueTouch(int unitIdx, int lane) {
+  for (size_t i = 0; i < g_queueCount; ++i) {
+    if (g_queue[i].unitIdx == unitIdx) {
+      g_queue[i].lane = lane;
+      g_queue[i].lastBeaconMs = millis();
+      return;
+    }
+  }
+  if (g_queueCount < UNIT_COUNT) {
+    g_queue[g_queueCount++] = QueueEntry{unitIdx, lane, millis()};
+  }
+}
+
+// Pop the oldest live entry; entries silent for >15 s are dropped first.
+static bool queuePollNext(int* unitIdxOut, int* laneOut) {
+  size_t write = 0;
+  for (size_t i = 0; i < g_queueCount; ++i) {
+    if (millis() - g_queue[i].lastBeaconMs <= 15000UL) {
+      g_queue[write++] = g_queue[i];
+    }
+  }
+  g_queueCount = write;
+  if (g_queueCount == 0) return false;
+  *unitIdxOut = g_queue[0].unitIdx;
+  *laneOut = g_queue[0].lane;
+  for (size_t i = 1; i < g_queueCount; ++i) {
+    g_queue[i - 1] = g_queue[i];
+  }
+  g_queueCount--;
+  return true;
+}
+
 static void handleBeaconFrame(const String& frame) {
   JsonDocument doc;
   if (deserializeJson(doc, frame) != DeserializationError::Ok) {
@@ -232,6 +281,12 @@ static void handleBeaconFrame(const String& frame) {
     return;
   }
   g_lastNonce[unitIdx] = nonce;
+  if (nonce - g_persistedNonce[unitIdx] >= 64) {
+    char key[8];
+    snprintf(key, sizeof(key), "u%d", unitIdx);
+    g_prefs.putUInt(key, nonce);
+    g_persistedNonce[unitIdx] = nonce;
+  }
 
   // 5. Control-room policy: revoked / not active_dispatch are hard blocks.
   //    Fail closed if no policy has ever synced, unless demo escape hatch is on.
@@ -285,8 +340,19 @@ static void handleBeaconFrame(const String& frame) {
     return;
   }
 
+  // A verified beacon from a different unit while a preemption is active joins
+  // the edge FCFS queue (mirrors the backend) instead of being dropped.
+  const bool preemptActive = (g_state == ST_PREEMPT_AMBER || g_state == ST_PREEMPT_ALL_RED ||
+                              g_state == ST_PREEMPT_GREEN);
+  if (preemptActive && g_preemptUnit >= 0 && unitIdx != g_preemptUnit) {
+    queueTouch(unitIdx, lane);
+    Serial.printf("[QUEUE] %s queued FCFS position %d (lane %d)\n", ambId, (int)g_queueCount, lane);
+    return;
+  }
+
   g_lastValidBeaconMs = millis();
   g_pendingLane = lane;
+  g_preemptUnit = unitIdx;
   Serial.printf("[PREEMPT] %s verified | %.1f m | Lane %d\n", ambId, distM, lane);
 
   if (g_state == ST_NORMAL_GREEN && g_activeLane != lane) {
@@ -312,6 +378,16 @@ void setup() {
     Serial.println("[ERR] LoRa init failed! Check 3.3V wiring.");
   } else {
     LoRa.setSyncWord(LORA_SYNC_WORD);
+  }
+
+  // Restore per-unit replay state from NVS so a reboot cannot reopen replay.
+  g_prefs.begin("lifelane-sig", false);
+  for (size_t i = 0; i < UNIT_COUNT; ++i) {
+    char key[8];
+    snprintf(key, sizeof(key), "u%d", (int)i);
+    const uint32_t saved = g_prefs.getUInt(key, 0);
+    g_lastNonce[i] = saved;
+    g_persistedNonce[i] = saved;
   }
 
   WiFi.mode(WIFI_STA);
@@ -377,8 +453,21 @@ void loop() {
       const bool linkLost = (millis() - g_lastValidBeaconMs) > LINK_TIMEOUT_MS;
       const bool maxExpired = elapsed >= EMERGENCY_HOLD_MS;
       if (linkLost || maxExpired) {
-        Serial.println("[REVERT] Returning junction to normal cycle.");
-        transitionTo(ST_NORMAL_AMBER);
+        int nextUnit = -1;
+        int nextLane = LANE_N;
+        if (queuePollNext(&nextUnit, &nextLane)) {
+          // Promote the next queued unit through amber clearance (never snap green).
+          Serial.printf("[PROMOTE] Unit %s promoted from edge FCFS queue (lane %d).\n",
+                        AUTH_KEYS[nextUnit].ambId, nextLane);
+          g_preemptUnit = nextUnit;
+          g_pendingLane = nextLane;
+          g_lastValidBeaconMs = millis();  // grace period, mirrors backend fix
+          transitionTo(ST_PREEMPT_AMBER);
+        } else {
+          Serial.println("[REVERT] Returning junction to normal cycle.");
+          g_preemptUnit = -1;
+          transitionTo(ST_NORMAL_AMBER);
+        }
       }
       break;
   }

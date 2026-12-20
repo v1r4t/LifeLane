@@ -1,8 +1,7 @@
 """LifeLane Route Simulator & Benchmark Runner.
 
-Runs all 12 evaluation scenarios directly against the PreemptionEngine (offline)
-or against a running FastAPI backend (--url http://127.0.0.1:8000), prints
-measured results, and writes simulator/benchmark_results.json.
+Runs all 12 evaluation scenarios directly against the PreemptionEngine (offline),
+prints measured results, and writes simulator/benchmark_results.json.
 """
 from __future__ import annotations
 
@@ -94,13 +93,18 @@ def run_benchmark() -> dict:
     eng_q.tick(t_r1)
     t_r2 = t_r1 + eng_q.ALL_RED_DURATION_S + 0.1  # ALL_RED -> GREEN
     eng_q.tick(t_r2)
-    t_r3 = t_r2 + 0.1  # GREEN link timeout -> normal cycle (NORMAL_AMBER)
+    t_r3 = t_r2 + 0.1  # holder link timeout -> revert + FCFS promote AMB-102 (amber)
     eng_q.tick(t_r3)
     t_r4 = t_r3 + eng_q.AMBER_DURATION_S + 0.1
-    eng_q.tick(t_r4)  # -> NORMAL_ALL_RED
+    eng_q.tick(t_r4)  # -> PREEMPT_ALL_RED
     t_r5 = t_r4 + eng_q.ALL_RED_DURATION_S + 0.1
-    eng_q.tick(t_r5)  # -> NORMAL_GREEN
-    step("fcfs_queue_promotion", make_packet(eng_q, "AMB-102", 11.01680, 76.95510, 90.0, 32.0, 2), "PREEMPT_AUTHORIZED", engine=eng_q, now=t_r5 + 0.1)
+    eng_q.tick(t_r5)  # -> PREEMPT_GREEN for promoted AMB-102
+    # Regression check: promotion must hold green across a ticker pass with no
+    # new beacon (previously reverted instantly on a stale last_beacon_at).
+    eng_q.tick(t_r5 + 0.4)
+    assert eng_q.junctions["JUNC-01"].phase_state == "PREEMPT_GREEN"
+    assert eng_q.junctions["JUNC-01"].preempted_by == "AMB-102"
+    step("fcfs_queue_promotion", make_packet(eng_q, "AMB-102", 11.01680, 76.95510, 90.0, 32.0, 2), "PREEMPT_AUTHORIZED", engine=eng_q, now=t_r5 + 0.5)
 
     # 12. Manual-override hold blocks preemption; resume releases the hold for normal operation.
     eng_m = PreemptionEngine()

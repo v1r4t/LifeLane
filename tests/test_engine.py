@@ -136,6 +136,13 @@ def test_fcfs_queue_promotion_after_holder_revert():
     assert j.active_lane == "W"
     assert j.lights == {"N": "R", "E": "R", "S": "R", "W": "G"}
 
+    # Promotion must hold green across a ticker pass with no new beacon
+    # (regression: last_beacon_at was stale from the previous holder, so the
+    # promoted unit instantly "link-lost" and reverted).
+    eng.tick(t_end + eng.AMBER_DURATION_S + eng.ALL_RED_DURATION_S + 0.5)
+    assert j.phase_state == "PREEMPT_GREEN"
+    assert j.preempted_by == "AMB-102"
+
 
 def test_manual_override_hold_and_release():
     eng = PreemptionEngine()
@@ -246,3 +253,17 @@ def test_secret_environment_override(monkeypatch):
     eng = PreemptionEngine()
     assert eng.ambulances["AMB-108"]["secret"] == "prod-secret-from-env"
     assert eng.ambulances["AMB-102"]["secret"] == "ll-dev-secret-amb-102-change-in-prod"
+
+
+def test_rate_limit_blocks_burst_of_new_preemptions():
+    eng = PreemptionEngine()
+    for nonce in range(1, 10):
+        eng.resume_normal("JUNC-01")  # clear holder so each beacon is a NEW trigger
+        res, alerts = eng.process_beacon(
+            _signed(eng, "AMB-108", 11.01602, 76.95580, 0.0, 34.0, nonce), now=1000.0 + nonce
+        )
+        if nonce <= 8:
+            assert res["reason"] == "PREEMPT_AUTHORIZED", nonce
+        else:
+            assert res["reason"] == "RATE_LIMITED"
+            assert any(a["event_type"] == "RATE_LIMITED" for a in alerts)

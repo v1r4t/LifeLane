@@ -68,8 +68,8 @@ def _require_admin(
 
 class BeaconPayload(BaseModel):
     amb_id: str
-    lat: float
-    lon: float
+    lat: float = Field(ge=-90.0, le=90.0)
+    lon: float = Field(ge=-180.0, le=180.0)
     heading: float = Field(ge=0.0, lt=360.0)
     speed_kmh: float = Field(ge=0.0, le=200.0)
     ts: int

@@ -62,24 +62,48 @@ export default function App() {
       .catch(() => {});
     loadAudit();
 
-    const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
-    const ws = new WebSocket(`${proto}://${window.location.host}/ws`);
-    ws.onopen = () => setConnected(true);
-    ws.onclose = () => setConnected(false);
-    ws.onmessage = (msg) => {
-      const payload = JSON.parse(msg.data);
-      if (payload.type === 'state') {
-        setState(payload.data);
-        if (payload.events && payload.events.length > 0) {
-          setEvents((prev) => {
-            const ids = new Set(prev.map((e) => e.id));
-            const fresh = payload.events.filter((e) => e.id && !ids.has(e.id));
-            return [...fresh, ...prev].slice(0, 60);
-          });
+    // Auto-reconnect: a backend restart must not strand the control room
+    // until a manual page reload.
+    let ws = null;
+    let reconnectTimer = null;
+    let disposed = false;
+    const connect = () => {
+      if (disposed) return;
+      const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
+      ws = new WebSocket(`${proto}://${window.location.host}/ws`);
+      ws.onopen = () => {
+        setConnected(true);
+        fetch('/api/state')
+          .then((r) => r.json())
+          .then(setState)
+          .catch(() => {});
+        loadAudit();
+      };
+      ws.onclose = () => {
+        setConnected(false);
+        if (!disposed) reconnectTimer = setTimeout(connect, 2000);
+      };
+      ws.onerror = () => ws.close();
+      ws.onmessage = (msg) => {
+        const payload = JSON.parse(msg.data);
+        if (payload.type === 'state') {
+          setState(payload.data);
+          if (payload.events && payload.events.length > 0) {
+            setEvents((prev) => {
+              const ids = new Set(prev.map((e) => e.id));
+              const fresh = payload.events.filter((e) => e.id && !ids.has(e.id));
+              return [...fresh, ...prev].slice(0, 60);
+            });
+          }
         }
-      }
+      };
     };
-    return () => ws.close();
+    connect();
+    return () => {
+      disposed = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (ws) ws.close();
+    };
   }, []);
 
   const metrics = useMemo(() => {

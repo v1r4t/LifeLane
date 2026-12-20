@@ -308,6 +308,9 @@ class PreemptionEngine:
                         nxt_amb = nxt["amb_id"]
                         j.queue = [q for q in j.queue if q["amb_id"] != nxt_amb]
                         j.preempted_by = nxt_amb
+                        # Grace period: without this, the promoted unit (whose last
+                        # beacon may be old) would instantly "link-lose" and revert.
+                        j.last_beacon_at = t
                         j.pending_lane = nxt["lane"]
                         j.phase_state = "PREEMPT_AMBER"
                         j.phase_changed_at = t
@@ -484,11 +487,6 @@ class PreemptionEngine:
                 "distance_m": round(dist_m, 1),
             }, alerts
 
-        # Rate-limit / repeated trigger anomaly check (>8 distinct requests in 60s on new burst)
-        hist = [x for x in self.trigger_times.get(amb_id, []) if t - x < 60.0]
-        hist.append(t)
-        self.trigger_times[amb_id] = hist
-
         if nearest.manual_override:
             return {
                 "accepted": False,
@@ -512,6 +510,12 @@ class PreemptionEngine:
                     "junction_id": nearest.junction_id,
                     "message": f"Conflict at {nearest.junction_id}: {amb_id} queued (FCFS) behind {nearest.preempted_by}.",
                 })
+            else:
+                # Keep the queued entry's liveness fresh while it waits its turn.
+                for q in nearest.queue:
+                    if q["amb_id"] == amb_id:
+                        q["queued_at"] = t
+                        break
             return {
                 "accepted": True,
                 "reason": "QUEUED_BEHIND_ACTIVE",
@@ -522,10 +526,30 @@ class PreemptionEngine:
 
         # Authorize & transition safely
         is_new_preempt = nearest.preempted_by != amb_id
+        if is_new_preempt:
+            # Rate limit: at most 8 NEW preemption triggers per unit per 60 s
+            # (repeat beacons from the current holder do not count).
+            hist = [x for x in self.trigger_times.get(amb_id, []) if t - x < 60.0]
+            self.trigger_times[amb_id] = hist
+            if len(hist) >= 8:
+                alerts.append({
+                    "event_type": "RATE_LIMITED",
+                    "severity": "HIGH",
+                    "amb_id": amb_id,
+                    "junction_id": nearest.junction_id,
+                    "message": f"Rate-limited '{amb_id}': more than 8 new preemption triggers in 60 s at {nearest.junction_id}.",
+                })
+                return {
+                    "accepted": False,
+                    "reason": "RATE_LIMITED",
+                    "junction_id": nearest.junction_id,
+                    "distance_m": round(dist_m, 1),
+                }, alerts
         nearest.preempted_by = amb_id
         nearest.last_beacon_at = t
 
         if is_new_preempt:
+            self.trigger_times[amb_id].append(t)
             nearest.preemption_count += 1
             nearest.estimated_delay_saved_s += self.AVG_SIGNAL_WAIT_SAVED_S
             if nearest.active_lane == lane and nearest.phase_state == "NORMAL_GREEN":

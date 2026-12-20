@@ -19,14 +19,24 @@
 
 // Per-unit shared keys (must match backend engine.py DEFAULT_AMBULANCES secrets).
 // Unknown amb_id values are rejected before any HMAC is attempted.
+// Dev defaults; override at build time, e.g. -DAUTH_SECRET_AMB_108=\"...\".
+#ifndef AUTH_SECRET_AMB_108
+#define AUTH_SECRET_AMB_108 "ll-dev-secret-amb-108-change-in-prod"
+#endif
+#ifndef AUTH_SECRET_AMB_102
+#define AUTH_SECRET_AMB_102 "ll-dev-secret-amb-102-change-in-prod"
+#endif
+#ifndef AUTH_SECRET_AMB_999
+#define AUTH_SECRET_AMB_999 "ll-dev-secret-amb-999-change-in-prod"
+#endif
 struct AuthKey {
   const char* ambId;
   const char* secret;
 };
 static const AuthKey AUTH_KEYS[] = {
-  { "AMB-108", "ll-dev-secret-amb-108-change-in-prod" },
-  { "AMB-102", "ll-dev-secret-amb-102-change-in-prod" },
-  { "AMB-999", "ll-dev-secret-amb-999-change-in-prod" },
+  { "AMB-108", AUTH_SECRET_AMB_108 },
+  { "AMB-102", AUTH_SECRET_AMB_102 },
+  { "AMB-999", AUTH_SECRET_AMB_999 },
 };
 
 // Safe phase durations (ms) — prevents sudden red-light snap collisions
