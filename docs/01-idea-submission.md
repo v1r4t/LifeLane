@@ -5,7 +5,7 @@
 ---
 
 ## 1. Theme
-**[SELECT MATCHING THEME FROM HACKATHON PORTAL — e.g., Smart Traffic Management / Emergency Response & Golden-Hour Safety / Road Safety Technology]**
+**Emergency Response**
 
 ## 2. Problem Definition
 Emergency ambulances routinely lose critical minutes stuck behind red lights and cross-traffic queues at signalized urban intersections, cutting directly into the 60-minute "Golden Hour" needed to save road-crash victims. Existing manual green-corridor policing requires heavy manpower and cannot scale, while naive RF signal-preemption buttons are vulnerable to false triggers, wrong-lane switching, sudden red-light snap collisions, and unauthorized misuse.

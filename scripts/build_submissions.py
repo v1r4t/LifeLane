@@ -42,7 +42,7 @@ def build_card01_docx() -> Path:
     rs.font.color.rgb = RGBColor(0x47, 0x55, 0x69)
 
     sections = [
-        ("1. Theme", "[SELECT MATCHING THEME FROM HACKATHON PORTAL — e.g., Smart Traffic Management / Emergency Response & Golden-Hour Safety / Road Safety Technology]"),
+        ("1. Theme", "Emergency Response"),
         ("2. Problem Definition", "Emergency ambulances routinely lose 30–90 seconds stuck at red lights at urban signalized intersections, cutting directly into the 60-minute Golden Hour needed to save road-crash victims. Manual green-corridor policing cannot scale across cities, while naive RF preemption buttons are vulnerable to false triggers, wrong-lane switching, sudden red-light snap collisions, and unauthorized misuse."),
         ("3. Road Users and Place", "• Who gets hurt: Critically injured road-crash victims (two-wheeler riders, pedestrians, young adults aged 18–45), emergency trauma/cardiac patients inside ambulances, and cross-traffic commuters exposed to sudden intersection conflicts.\n• Where: Dense urban 4-way signalized junctions and hospital approach corridors.\n• When: Peak commute hours, un-policed night-time junctions, and heavy-congestion periods."),
         ("4. Proposed Solution", "LifeLane connects an ambulance on-board unit (ESP32 + NEO-M8N GPS + 433 MHz LoRa) to a traffic-signal controller (ESP32 + LoRa + relay/LED interface) monitored by a dedicated control-room dashboard. When a dispatched ambulance enters a 100-meter geofence moving toward the junction, the controller verifies its cryptographic signature and approach lane, runs a safe transition (Amber → All-Red → Emergency Green), holds Red on all cross-lanes, and logs every action for live human oversight."),
@@ -271,8 +271,8 @@ def build_card04_pptx() -> Path:
     s = prs.slides.add_slide(blank)
     _header(s, "07  •  Team", "Who Built LifeLane  (Update Names Before Exporting)")
     members = [
-        ("[Member 1]", "Embedded, Firmware & Backend Lead\nESP32 ambulance + signal firmware, LoRa 433 MHz link, HMAC/replay engine, FastAPI + SQLite + WebSocket backend, security gates."),
-        ("[Member 2]", "Frontend, Simulation & Docs Lead\nReact + Leaflet control room, scenario controls, CSV audit export, benchmark simulator, pytest suite, BoM/cost model, Card 01/03/04 write-ups and demo script."),
+        ("Sai Manideep Reddy", "Embedded, Firmware & Backend Lead\nESP32 ambulance + signal firmware, LoRa 433 MHz link, HMAC/replay engine, FastAPI + SQLite + WebSocket backend, security gates."),
+        ("Dhruva Vura", "Frontend, Simulation & Docs Lead\nReact + Leaflet control room, scenario controls, CSV audit export, benchmark simulator, pytest suite, BoM/cost model, Card 01/03/04 write-ups and demo script."),
     ]
     for i, (name, role) in enumerate(members):
         _add_card(s, 0.6 + (i % 2) * 6.15, 1.65 + (i // 2) * 2.15, 5.9, 1.85, name, role, ACCENT if i % 2 == 0 else SKY, 13)
